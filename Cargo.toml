@@ -1,0 +1,15 @@
+[package]
+name = "webpaint"
+version = "0.4.0"
+edition = "2024"
+
+[dependencies]
+eframe = { version = "0.34.3", features = ["default"] }
+serde = { version = "1", features = ["derive"] } # Serialize/deserialize canvas state to JSON
+serde_json = "1" # JSON format for persistence files
+rfd = "0.15" # Native file picker dialogs
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
