@@ -43,6 +43,7 @@ impl BrushSize {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         // gotta mutisample, otherwise our big zoomin will be ugly.
@@ -64,6 +65,37 @@ fn main() -> eframe::Result<()> {
         // TODO: I'll refactor this one when we look at persistence, but many features are on the road before that.
         Box::new(|_cc| Ok(Box::new(WebpaintApp::default()))),
     )
+}
+
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    use wasm_bindgen::JsCast as _;
+
+    let web_options = eframe::WebOptions::default();
+
+    wasm_bindgen_futures::spawn_local(async {
+        let document = web_sys::window()
+            .expect("No window")
+            .document()
+            .expect("No document");
+        let canvas = document
+            .get_element_by_id("the_canvas_id")
+            .expect("Failed to find the_canvas_id")
+            .dyn_into::<web_sys::HtmlCanvasElement>()
+            .expect("the_canvas_id was not a HtmlCanvasElement");
+
+        let start_result = eframe::WebRunner::new()
+            .start(
+                canvas,
+                web_options,
+                Box::new(|_cc| Ok(Box::new(WebpaintApp::default()))),
+            )
+            .await;
+
+        if let Err(e) = start_result {
+            web_sys::console::error_1(&format!("Failed to start eframe: {e:?}").into());
+        }
+    });
 }
 
 /// Represents a single continuous brush stroke.
@@ -137,6 +169,12 @@ struct WebpaintApp {
 
     /// Whether we're currently showing the "Save As" file picker dialog.
     show_save_dialog: bool,
+
+    #[cfg(target_arch = "wasm32")]
+    pending_load: std::sync::Arc<std::sync::Mutex<Option<Result<String, String>>>>,
+
+    #[cfg(target_arch = "wasm32")]
+    pending_save: std::sync::Arc<std::sync::Mutex<Option<Option<String>>>>,
 }
 
 impl WebpaintApp {
@@ -187,9 +225,8 @@ impl WebpaintApp {
         self.mark_modified(); // Clearing is a change that should be saved
     }
 
-    /// Save the current canvas to a JSON file. Returns an error message if it fails.
-    fn save_to_file(&mut self, path: &std::path::Path) -> Option<String> {
-        // Build a serializable state from current app data.
+    /// Serialize the current canvas state to a pretty-printed JSON string.
+    fn serialize_canvas(&self) -> Result<String, String> {
         let state = CanvasState {
             version: env!("CARGO_PKG_VERSION").to_string(),
             background_color: self.background_color.to_array().to_vec(), // [u8; 4] -> Vec
@@ -207,27 +244,30 @@ impl WebpaintApp {
             strokes: self.strokes.clone(), // Strokes already derive Serialize
         };
 
-        match serde_json::to_string_pretty(&state) {
-            Ok(json) => match std::fs::write(path, json) {
-                Ok(_) => {
-                    self.current_file_path = Some(path.to_path_buf());
-                    self.mark_saved();
-                    None // Success — no error message
-                }
-                Err(e) => Some(format!("Failed to save file: {}", e)),
-            },
-            Err(e) => Some(format!("Failed to serialize canvas: {}", e)),
+        serde_json::to_string_pretty(&state)
+            .map_err(|e| format!("Failed to serialize canvas: {}", e))
+    }
+
+    /// Save the current canvas to a JSON file. Returns an error message if it fails.
+    fn save_to_file(&mut self, path: &std::path::Path) -> Option<String> {
+        let json = match self.serialize_canvas() {
+            Ok(j) => j,
+            Err(e) => return Some(e),
+        };
+
+        match std::fs::write(path, json) {
+            Ok(_) => {
+                self.current_file_path = Some(path.to_path_buf());
+                self.mark_saved();
+                None // Success — no error message
+            }
+            Err(e) => Some(format!("Failed to save file: {}", e)),
         }
     }
 
-    /// Load a canvas from a JSON file. Returns an error message if it fails.
-    fn load_from_file(&mut self, path: &std::path::Path) -> Option<String> {
-        let contents = match std::fs::read_to_string(path) {
-            Ok(c) => c,
-            Err(e) => return Some(format!("Failed to read file: {}", e)),
-        };
-
-        let state: CanvasState = match serde_json::from_str(&contents) {
+    /// Load a canvas from a JSON string. Returns an error message if it fails.
+    fn load_from_json(&mut self, contents: &str) -> Option<String> {
+        let state: CanvasState = match serde_json::from_str(contents) {
             Ok(s) => s,
             Err(e) => return Some(format!("Failed to parse JSON: {}", e)),
         };
@@ -254,8 +294,22 @@ impl WebpaintApp {
         self.base_pen_size = state.base_pen_size;
         self.strokes = state.strokes; // Strokes already deserialized
 
-        self.current_file_path = Some(path.to_path_buf());
         self.mark_saved(); // Loaded file is "saved" state
+        None // Success — no error message
+    }
+
+    /// Load a canvas from a JSON file. Returns an error message if it fails.
+    fn load_from_file(&mut self, path: &std::path::Path) -> Option<String> {
+        let contents = match std::fs::read_to_string(path) {
+            Ok(c) => c,
+            Err(e) => return Some(format!("Failed to read file: {}", e)),
+        };
+
+        if let Some(err) = self.load_from_json(&contents) {
+            return Some(err);
+        }
+
+        self.current_file_path = Some(path.to_path_buf());
         None // Success — no error message
     }
 
@@ -332,6 +386,12 @@ impl Default for WebpaintApp {
             // --- FILE DIALOG STATE ---
             show_load_dialog: false,
             show_save_dialog: false,
+
+            #[cfg(target_arch = "wasm32")]
+            pending_load: std::sync::Arc::new(std::sync::Mutex::new(None)),
+
+            #[cfg(target_arch = "wasm32")]
+            pending_save: std::sync::Arc::new(std::sync::Mutex::new(None)),
         }
     }
 }
@@ -351,6 +411,40 @@ struct CanvasState {
 
 impl eframe::App for WebpaintApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let pending_load = self.pending_load.lock().unwrap().take();
+            if let Some(result) = pending_load {
+                match result {
+                    Ok(json) => {
+                        if let Some(err) = self.load_from_json(&json) {
+                            self.error_message = Some(err);
+                        } else {
+                            self.show_load_dialog = false;
+                        }
+                    }
+                    Err(err) => {
+                        if !err.is_empty() {
+                            self.error_message = Some(err);
+                        }
+                        self.show_load_dialog = false;
+                    }
+                }
+            }
+            let pending_save = self.pending_save.lock().unwrap().take();
+            if let Some(result) = pending_save {
+                match result {
+                    Some(err) => {
+                        self.error_message = Some(err);
+                    }
+                    None => {
+                        self.has_unsaved_changes = false;
+                        self.show_save_dialog = false;
+                    }
+                }
+            }
+        }
+
         // --- MENU BAR (top of window, native feel on all platforms) ---
         egui::MenuBar::new().ui(ui, |ui| {
             // File menu
@@ -477,19 +571,43 @@ impl eframe::App for WebpaintApp {
                 .show(ui.ctx(), |ui| {
                     ui.label("Select a JSON canvas file:");
                     if ui.button("Open File...").clicked() {
-                        if let Some(path) = rfd::FileDialog::new()
-                            .add_filter("Canvas", &["json"])
-                            .pick_file()
+                        #[cfg(not(target_arch = "wasm32"))]
                         {
-                            if let Some(err) = self.load_from_file(&path) {
-                                self.error_message = Some(err);
+                            if let Some(path) = rfd::FileDialog::new()
+                                .add_filter("Canvas", &["json"])
+                                .pick_file()
+                            {
+                                if let Some(err) = self.load_from_file(&path) {
+                                    self.error_message = Some(err);
+                                } else {
+                                    // Load succeeded — close the dialog.
+                                    self.show_load_dialog = false;
+                                }
                             } else {
-                                // Load succeeded — close the dialog.
+                                // User cancelled — close the dialog.
                                 self.show_load_dialog = false;
                             }
-                        } else {
-                            // User cancelled — close the dialog.
-                            self.show_load_dialog = false;
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            let pending = self.pending_load.clone();
+                            let ctx = ui.ctx().clone();
+                            wasm_bindgen_futures::spawn_local(async move {
+                                let result = match rfd::AsyncFileDialog::new()
+                                    .add_filter("Canvas", &["json"])
+                                    .pick_file()
+                                    .await
+                                {
+                                    Some(file) => {
+                                        let bytes = file.read().await;
+                                        String::from_utf8(bytes)
+                                            .map_err(|e| format!("Invalid UTF-8 in file: {}", e))
+                                    }
+                                    None => Err(String::new()),
+                                };
+                                *pending.lock().unwrap() = Some(result);
+                                ctx.request_repaint();
+                            });
                         }
                     }
                     if ui.button("Cancel").clicked() {
@@ -507,20 +625,51 @@ impl eframe::App for WebpaintApp {
                     ui.label("Choose where to save the canvas:");
                     if ui.button("Save File...").clicked() {
                         let default_name = self.current_file_path.as_ref().map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).unwrap_or_else(|| String::from("untitled.json"));
-                        if let Some(path) = rfd::FileDialog::new()
-                            .add_filter("Canvas", &["json"])
-                            .set_file_name(default_name)
-                            .save_file()
+                        #[cfg(not(target_arch = "wasm32"))]
                         {
-                            if let Some(err) = self.save_to_file(&path) {
-                                self.error_message = Some(err);
+                            if let Some(path) = rfd::FileDialog::new()
+                                .add_filter("Canvas", &["json"])
+                                .set_file_name(default_name)
+                                .save_file()
+                            {
+                                if let Some(err) = self.save_to_file(&path) {
+                                    self.error_message = Some(err);
+                                } else {
+                                    // Save succeeded — close the dialog.
+                                    self.show_save_dialog = false;
+                                }
                             } else {
-                                // Save succeeded — close the dialog.
+                                // User cancelled — close the dialog.
                                 self.show_save_dialog = false;
                             }
-                        } else {
-                            // User cancelled — close the dialog.
-                            self.show_save_dialog = false;
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            match self.serialize_canvas() {
+                                Ok(json) => {
+                                    let pending = self.pending_save.clone();
+                                    let ctx = ui.ctx().clone();
+                                    wasm_bindgen_futures::spawn_local(async move {
+                                        let result = match rfd::AsyncFileDialog::new()
+                                            .add_filter("Canvas", &["json"])
+                                            .set_file_name(default_name)
+                                            .save_file()
+                                            .await
+                                        {
+                                            Some(file) => match file.write(json.as_bytes()).await {
+                                                Ok(()) => None,
+                                                Err(e) => Some(format!("Failed to write file: {}", e)),
+                                            },
+                                            None => None,
+                                        };
+                                        *pending.lock().unwrap() = Some(result);
+                                        ctx.request_repaint();
+                                    });
+                                }
+                                Err(err) => {
+                                    self.error_message = Some(err);
+                                }
+                            }
                         }
                     }
                     if ui.button("Cancel").clicked() {
