@@ -1,0 +1,530 @@
+use eframe::egui::{self};
+
+/// Base pen size in screen-space pixels. This is the "1x" brush — everything
+/// else is a multiplier of this value, so zooming doesn't make the pen shrink.
+pub const BASE_PEN_SIZE: f32 = 8.0;
+
+/// Brush size presets. Using an enum instead of raw f32s avoids float-comparison
+/// bugs in the UI (e.g. `current_size == size` failing due to precision drift)
+/// and makes the toolbar selection unambiguous.
+#[derive(Clone, Copy, PartialEq, Default)]
+pub enum BrushSize {
+    Small, // fine detail work
+    #[default]
+    Medium, // the default, comfortable for most drawing
+    Large, // broad strokes and fills
+    ExtraLarge, // big shapes and backgrounds
+}
+
+impl BrushSize {
+    /// Returns the multiplier for this size relative to BASE_PEN_SIZE.
+    pub fn multiplier(self) -> f32 {
+        match self {
+            Self::Small => 0.5,
+            Self::Medium => 1.0,
+            Self::Large => 2.0,
+            Self::ExtraLarge => 4.0,
+        }
+    }
+
+    /// Returns the eraser multiplier (erasers are always bigger for QoL).
+    pub fn eraser_multiplier(self) -> f32 {
+        self.multiplier() * 4.0 // eraser is always 4x the brush size
+    }
+
+    /// Human-readable label for the UI.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Small => "S",
+            Self::Medium => "M",
+            Self::Large => "L",
+            Self::ExtraLarge => "XL",
+        }
+    }
+}
+
+/// Represents a single continuous brush stroke.
+/// Serializable to JSON for persistence — each point stored as [x, y] floats,
+/// color stored as [u8; 4] RGBA for serde compatibility.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Stroke {
+    pub(crate) points: Vec<[f32; 2]>, // Stored in world coordinates as [x, y] pairs
+    pub(crate) color: [u8; 4],        // RGBA as u8 values (Color32 doesn't implement serde)
+    pub(crate) world_thickness: f32,  // Stored relative to the zoom level when drawn
+}
+
+impl Stroke {
+    /// Convert egui's Color32 to our serialized format.
+    pub fn from_color(color: egui::Color32) -> [u8; 4] {
+        color.to_array()
+    }
+
+    /// Convert our serialized color back to egui's Color32.
+    pub fn to_color(&self) -> egui::Color32 {
+        let [r, g, b, a] = self.color;
+        egui::Color32::from_rgba_premultiplied(r, g, b, a)
+    }
+}
+
+/// The pure drawing canvas: strokes, camera, and tool state. No platform I/O —
+/// file persistence and dialogs live in `web::FileState`.
+pub struct Canvas {
+    pub(crate) strokes: Vec<Stroke>,
+    pub(crate) current_stroke: Option<Stroke>,
+
+    // Color stored as [f32; 4] (RGBA in 0..1 range) — this is what egui's
+    // color picker widget works with natively. We convert to Color32 only
+    // when rendering strokes, avoiding repeated conversions every frame.
+    pub(crate) current_color: [f32; 4],
+
+    pub(crate) background_color: egui::Color32,
+
+    // Camera / Canvas State
+    pub(crate) pan: egui::Vec2,
+    pub(crate) zoom: f32,
+
+    // Cached center of the canvas rect in painter/window space, used as the
+    // anchor for View > Zoom In / Zoom Out.
+    pub(crate) last_canvas_center: Option<egui::Pos2>,
+
+    // Current tool state — brush size as an enum (no float-comparison bugs!)
+    pub(crate) brush_size: BrushSize,
+
+    // The constant screen-space size of the pen at 1x zoom.
+    pub(crate) base_pen_size: f32,
+
+    // Track the last mouse position for pen preview rendering.
+    pub(crate) last_mouse_pos: Option<egui::Pos2>,
+
+    // --- PERSISTENCE STATE ---
+    /// Whether the canvas has been modified since last save/load.
+    /// If true and user tries to close, we prompt to save first.
+    pub(crate) has_unsaved_changes: bool,
+}
+
+impl Canvas {
+    /// Create a fresh canvas with the same defaults the app always
+    /// had: magenta pen, black background, 1x zoom, centered camera,
+    /// Medium brush.
+    pub fn new() -> Self {
+        Self {
+            strokes: Vec::new(),
+            current_stroke: None,
+            current_color: [1.0, 0.0, 1.0, 1.0], // Default to Magenta (RGBA in 0..1)
+            background_color: egui::Color32::BLACK, // Default to Black
+
+            pan: egui::Vec2::ZERO,
+            zoom: 1.0, // Start at 1x — users can zoom in/out from a neutral position
+            last_canvas_center: None,
+            brush_size: BrushSize::default(), // Medium — the sensible default
+
+            base_pen_size: BASE_PEN_SIZE,
+            last_mouse_pos: None, // No mouse position until the user moves it
+
+            // --- PERSISTENCE STATE ---
+            has_unsaved_changes: false,
+        }
+    }
+
+    /// Scale zoom by `factor` while keeping the world point under `anchor`
+    /// (in painter/window space) stationary on screen.
+    pub fn zoom_around(&mut self, factor: f32, anchor: egui::Pos2) {
+        let world_anchor = (anchor.to_vec2() - self.pan) / self.zoom;
+        self.zoom = (self.zoom * factor).clamp(0.25, 50.0);
+        self.pan = anchor.to_vec2() - world_anchor * self.zoom;
+    }
+
+    /// Scale zoom by `factor` anchored at the center of the canvas viewport.
+    pub fn zoom_at_center(&mut self, factor: f32) {
+        if let Some(center) = self.last_canvas_center {
+            self.zoom_around(factor, center);
+        } else {
+            self.zoom = (self.zoom * factor).clamp(0.25, 50.0);
+        }
+    }
+
+    /// Convert our internal [f32; 4] (RGBA in 0..1) to egui's Color32.
+    /// Called only when rendering — avoids repeated conversions every frame.
+    pub fn current_color_u8(&self) -> egui::Color32 {
+        let [r, g, b, a] = self.current_color;
+        egui::Color32::from_rgba_premultiplied(
+            (r * 255.0) as u8,
+            (g * 255.0) as u8,
+            (b * 255.0) as u8,
+            (a * 255.0) as u8,
+        )
+    }
+
+    /// Check if the current color matches a given Color32 (for palette selection).
+    pub fn is_color_selected(&self, color: egui::Color32) -> bool {
+        self.current_color_u8() == color
+    }
+
+    /// Set the current color from a Color32 (palette button click).
+    pub fn set_color_from_u8(&mut self, color: egui::Color32) {
+        let [r, g, b, a] = color.to_array();
+        self.current_color = [
+            r as f32 / 255.0,
+            g as f32 / 255.0,
+            b as f32 / 255.0,
+            a as f32 / 255.0,
+        ];
+    }
+
+    /// Mark the canvas as modified (user drew something).
+    pub fn mark_modified(&mut self) {
+        self.has_unsaved_changes = true;
+    }
+
+    /// Mark the canvas as saved (user clicked Save or loaded a file).
+    pub fn mark_saved(&mut self) {
+        self.has_unsaved_changes = false;
+    }
+
+    /// Clear all strokes and reset camera to default.
+    pub fn clear_canvas(&mut self) {
+        self.strokes.clear();
+        self.current_stroke = None;
+        self.pan = egui::Vec2::ZERO;
+        self.zoom = 1.0;
+        self.mark_modified(); // Clearing is a change that should be saved
+    }
+
+    /// Serialize the current canvas state to a pretty-printed JSON string.
+    pub fn serialize_canvas(&self) -> Result<String, String> {
+        let state = CanvasState {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            background_color: self.background_color.to_array().to_vec(), // [u8; 4] -> Vec
+            pan: [self.pan.x, self.pan.y],
+            zoom: self.zoom,
+            current_color: self.current_color.to_vec(), // [f32; 4] -> Vec
+            brush_size: match self.brush_size {
+                BrushSize::Small => "small",
+                BrushSize::Medium => "medium",
+                BrushSize::Large => "large",
+                BrushSize::ExtraLarge => "extra_large",
+            }
+            .to_string(),
+            base_pen_size: self.base_pen_size,
+            strokes: self.strokes.clone(), // Strokes already derive Serialize
+        };
+
+        serde_json::to_string_pretty(&state)
+            .map_err(|e| format!("Failed to serialize canvas: {}", e))
+    }
+
+    /// Load a canvas from a JSON string. Returns an error message if it fails.
+    pub fn load_from_json(&mut self, contents: &str) -> Option<String> {
+        let state: CanvasState = match serde_json::from_str(contents) {
+            Ok(s) => s,
+            Err(e) => return Some(format!("Failed to parse JSON: {}", e)),
+        };
+
+        // Apply loaded state to the app.
+        let bg_arr: [u8; 4] = state.background_color[..4]
+            .try_into()
+            .unwrap_or([0, 0, 0, 255]);
+        self.background_color =
+            egui::Color32::from_rgba_premultiplied(bg_arr[0], bg_arr[1], bg_arr[2], bg_arr[3]);
+        self.pan = egui::vec2(state.pan[0], state.pan[1]);
+        self.zoom = state.zoom;
+        let cc_arr: [f32; 4] = state.current_color[..4]
+            .try_into()
+            .ok()
+            .unwrap_or([1.0, 0.0, 1.0, 1.0]);
+        self.current_color = cc_arr;
+        self.brush_size = match state.brush_size.as_str() {
+            "small" => BrushSize::Small,
+            "large" => BrushSize::Large,
+            "extra_large" => BrushSize::ExtraLarge,
+            _ => BrushSize::Medium, // default to medium for "medium" or unknown
+        };
+        self.base_pen_size = state.base_pen_size;
+        self.strokes = state.strokes; // Strokes already deserialized
+
+        self.mark_saved(); // Loaded file is "saved" state
+        None // Success — no error message
+    }
+
+    pub fn render_toolbar(&mut self, ui: &mut egui::Ui) {
+        // --- TOOLBAR AREA (below menu bar) ---
+        ui.horizontal_wrapped(|ui| {
+            // Color palette — const so it's not rebuilt every frame.
+            let colors = [
+                ("Magenta", egui::Color32::from_rgb(255, 0, 255)),
+                ("Cyan", egui::Color32::from_rgb(0, 255, 255)),
+                ("Orange", egui::Color32::from_rgb(255, 123, 28)),
+                ("Red", egui::Color32::from_rgb(255, 0, 0)),
+                ("Yellow", egui::Color32::from_rgb(255, 255, 0)),
+                ("Blue", egui::Color32::from_rgb(0, 0, 255)),
+                ("Green", egui::Color32::from_rgb(0, 255, 0)),
+                ("White", egui::Color32::WHITE),
+                ("Black", egui::Color32::BLACK),
+            ];
+
+            ui.label("Colors:");
+            for (name, color) in colors {
+                let is_selected = self.is_color_selected(color);
+                if ui.selectable_label(is_selected, name).clicked() {
+                    self.set_color_from_u8(color);
+                }
+            }
+
+            // Custom color picker — inline swatch that opens a full picker on click.
+            ui.color_edit_button_rgba_unmultiplied(&mut self.current_color);
+
+            ui.separator();
+            ui.label("Sizes:");
+
+            // Brush size buttons — using the enum means exact equality checks
+            // work perfectly (no float precision surprises).
+            let sizes = [
+                BrushSize::Small,
+                BrushSize::Medium,
+                BrushSize::Large,
+                BrushSize::ExtraLarge,
+            ];
+            for size in sizes {
+                let is_selected = self.brush_size == size;
+                if ui.selectable_label(is_selected, size.label()).clicked() {
+                    self.brush_size = size;
+                }
+            }
+        });
+    }
+
+    pub fn render(&mut self, ui: &mut egui::Ui) {
+        let canvas_size = ui.available_size();
+
+        egui::Frame::canvas(ui.style())
+            // This is where the background color lives.
+            .fill(self.background_color)
+            .show(ui, |ui| {
+                let (response, painter) =
+                    ui.allocate_painter(canvas_size, egui::Sense::click_and_drag());
+
+                self.last_canvas_center = Some(response.rect.center());
+
+                // --- POINTER COORDINATE REBASE ---
+                // In egui 0.34 the Painter paints in the Ui's (window) coordinate
+                // space — the rect-offset that pre-0.34 painters applied is gone.
+                // But `interact_pointer_pos()` reports positions relative to the
+                // allocated rect's top-left (it subtracts the rect origin).
+                // Rebase onto the painter's space, or everything we draw lands
+                // shifted up by the menu+toolbar height (the rect origin).
+                let rect_min = response.rect.min;
+                let to_painter_space =
+                    |p: egui::Pos2| egui::pos2(p.x + rect_min.x, p.y + rect_min.y);
+
+                // Track mouse position for the pen preview circle on both hover
+                // and active click/drag so the ring is visible before dragging.
+                self.last_mouse_pos = response
+                    .interact_pointer_pos()
+                    .map(to_painter_space)
+                    .or_else(|| {
+                        if response.hovered() {
+                            ui.ctx().pointer_hover_pos()
+                        } else {
+                            None
+                        }
+                    });
+
+                // --- INPUT HANDLING ---
+                if let Some(local_pos) = response.interact_pointer_pos() {
+                    let mouse_pos = to_painter_space(local_pos);
+                    // Convert screen coordinates → world coordinates.
+                    // This is the inverse of the render transform, so drawing
+                    // happens in a coordinate system independent of zoom/pan.
+                    let world_pos = (mouse_pos.to_vec2() - self.pan) / self.zoom;
+                    let pos = egui::pos2(world_pos.x, world_pos.y);
+
+                    // Determine what tool we're using and at what size.
+                    let (size_mult, is_eraser) =
+                        if response.dragged_by(egui::PointerButton::Secondary) {
+                            // Right-click = eraser, scaled up for convenience.
+                            (self.brush_size.eraser_multiplier(), true)
+                        } else if response.dragged_by(egui::PointerButton::Primary) {
+                            // Left-click = brush.
+                            (self.brush_size.multiplier(), false)
+                        } else {
+                            // Not drawing — skip stroke logic but keep rendering.
+                            (0.0, false)
+                        };
+
+                    if size_mult > 0.0 {
+                        // Choose color: eraser paints with the background color,
+                        // effectively "erasing" by blending into it.
+                        let stroke_color = if is_eraser {
+                            self.background_color
+                        } else {
+                            self.current_color_u8()
+                        };
+
+                        // Either extend the current stroke or start a new one.
+                        if let Some(stroke) = &mut self.current_stroke {
+                            // Only add a point if it's actually different from the last one.
+                            // This prevents duplicate points when the mouse is stationary.
+                            let pos_arr = [pos.x, pos.y];
+                            if stroke.points.last() != Some(&pos_arr) {
+                                stroke.points.push(pos_arr);
+                            }
+                        } else {
+                            // Start a fresh stroke. The world_thickness is computed so that
+                            // when we multiply by zoom during render, the result is always
+                            // base_pen_size * size_mult — regardless of current zoom level.
+                            self.current_stroke = Some(Stroke {
+                                points: vec![[pos.x, pos.y]],
+                                color: Stroke::from_color(stroke_color),
+                                world_thickness: self.base_pen_size * size_mult / self.zoom,
+                            });
+                        }
+
+                        // Mark the canvas as modified (user drew something).
+                        self.mark_modified();
+                    } else {
+                        // Mouse button released — commit the stroke to our history.
+                        if let Some(stroke) = self.current_stroke.take() {
+                            self.strokes.push(stroke);
+                        }
+                    }
+                } else {
+                    // Mouse button released (no pointer position) — commit stroke.
+                    if let Some(stroke) = self.current_stroke.take() {
+                        self.strokes.push(stroke);
+                    }
+                }
+
+                // Middle mouse drag = pan the canvas.
+                if response.dragged_by(egui::PointerButton::Middle) {
+                    self.pan += response.drag_delta();
+                }
+
+                // Scroll wheel = zoom. Using exponential scaling so zoom feels
+                // consistent at every level (zooming from 1x→2x feels the same
+                // as zooming from 10x→20x). Linear scaling makes high-zoom feel
+                // too fast and low-zoom too sluggish.
+                let scroll_steps = ui.input(|i| {
+                    i.raw
+                        .events
+                        .iter()
+                        .filter_map(|event| {
+                            if let egui::Event::MouseWheel { delta, .. } = event {
+                                Some(delta.y)
+                            } else {
+                                None
+                            }
+                        })
+                        .sum::<f32>() // sum all wheel events this frame into one delta
+                });
+
+                if scroll_steps != 0.0
+                    && let Some(mouse_pos) = ui.ctx().pointer_hover_pos()
+                {
+                    // Exponential zoom: multiply rather than add.
+                    // 0.1 per scroll tick gives a smooth, natural feel.
+                    self.zoom_around(1.0 + scroll_steps * 0.1, mouse_pos);
+                }
+
+                // --- RENDERING ---
+                // Draw all completed strokes, then the current in-progress stroke on top.
+
+                let draw_stroke = |stroke: &Stroke| {
+                    // Transform world-space points to screen space.
+                    let screen_points: Vec<egui::Pos2> = stroke
+                        .points
+                        .iter()
+                        .map(|p| {
+                            egui::pos2(p[0] * self.zoom + self.pan.x, p[1] * self.zoom + self.pan.y)
+                        })
+                        .collect();
+
+                    // At 1x zoom, screen_thickness == base_pen_size * size_mult.
+                    // This is the fractal property: stroke always looks the same size.
+                    let screen_thickness = stroke.world_thickness * self.zoom;
+
+                    if screen_points.len() == 1 {
+                        // Single-point stroke: draw a circle.
+                        painter.circle_filled(
+                            screen_points[0],
+                            screen_thickness / 2.0,
+                            stroke.to_color(),
+                        );
+                    } else if screen_points.len() > 1 {
+                        // Multi-point stroke: draw a connected line.
+                        painter.add(egui::Shape::line(
+                            screen_points,
+                            egui::Stroke::new(screen_thickness, stroke.to_color()),
+                        ));
+                    }
+                };
+
+                for stroke in &self.strokes {
+                    draw_stroke(stroke);
+                }
+                if let Some(stroke) = &self.current_stroke {
+                    draw_stroke(stroke);
+                }
+
+                // --- PEN PREVIEW ---
+                // Draw a translucent circle at the cursor showing brush size and color.
+                // This is critical for precision work — you can't draw what you can't see.
+                if let Some(mouse_pos) = self.last_mouse_pos {
+                    // Match the size (and color) of what the stroke will actually
+                    // render as: eraser drags (or stationary right-button presses)
+                    // use the 4x eraser multiplier.
+                    let is_eraser = response.dragged_by(egui::PointerButton::Secondary)
+                        || (response.is_pointer_button_down_on()
+                            && ui.input(|i| i.pointer.secondary_down()));
+                    let size_mult = if is_eraser {
+                        self.brush_size.eraser_multiplier()
+                    } else {
+                        self.brush_size.multiplier()
+                    };
+                    let preview_radius = self.base_pen_size * size_mult / 2.0;
+
+                    // Use a semi-transparent version of the current color (or background for eraser).
+                    let preview_color = if is_eraser {
+                        // Eraser preview: show background color with low alpha.
+                        self.background_color.linear_multiply(0.3)
+                    } else {
+                        // Brush preview: show current color with low alpha.
+                        self.current_color_u8().linear_multiply(0.3)
+                    };
+
+                    painter.circle_filled(mouse_pos, preview_radius, preview_color);
+
+                    // Draw a thin outline so the preview is visible against any background.
+                    painter.circle(
+                        mouse_pos,
+                        preview_radius,
+                        egui::Color32::WHITE.linear_multiply(0.5),
+                        egui::Stroke::new(1.0_f32, egui::Color32::WHITE.linear_multiply(0.5)),
+                    );
+                }
+
+                // --- ZOOM HUD (bottom-right corner) ---
+                // Fixed position so it doesn't follow the cursor and clutter the canvas.
+                let zoom_text_pos = painter.clip_rect().right_bottom() - egui::vec2(10.0, 10.0);
+                painter.text(
+                    zoom_text_pos,
+                    egui::Align2::RIGHT_BOTTOM,
+                    format!("{:.2}x", self.zoom),
+                    egui::FontId::monospace(10.0),
+                    egui::Color32::WHITE.linear_multiply(0.6),
+                );
+            });
+    }
+}
+
+/// Serializable canvas state — the bridge between our app and JSON files.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct CanvasState {
+    pub(crate) version: String, // Webpaint version that created this file
+    pub(crate) background_color: Vec<u8>, // RGBA as [u8; 4] serialized to Vec
+    pub(crate) pan: [f32; 2],   // [x, y] camera position
+    pub(crate) zoom: f32,       // Current zoom level
+    pub(crate) current_color: Vec<f32>, // RGBA as [f32; 4] serialized to Vec
+    pub(crate) brush_size: String, // Serialized as string for human-readability
+    pub(crate) base_pen_size: f32, // Base pen size constant
+    pub(crate) strokes: Vec<Stroke>, // All completed strokes
+}
