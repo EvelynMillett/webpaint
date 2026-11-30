@@ -461,3 +461,27 @@ pub fn start_web() {
         }
     });
 }
+
+/// Wheel-direction sign for scroll zoom: +1 on most platforms, -1 on macOS.
+///
+/// Browsers report the mouse-wheel sign flipped on macOS, so the same
+/// physical "scroll up" gesture arrives positive on Windows and negative on
+/// Mac. The canvas flips it so that **scroll up = zoom in** on every platform
+/// (the Figma/Photoshop convention). Native builds don't need the flip: the
+/// winit macOS backend already normalizes wheel direction.
+pub fn wheel_sign() -> f32 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let ua = web_sys::window()
+            .and_then(|w| w.navigator().user_agent().ok())
+            .unwrap_or_default()
+            .to_lowercase();
+        if ua.contains("mac") {
+            -1.0
+        } else {
+            1.0
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    1.0
+}

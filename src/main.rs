@@ -14,8 +14,12 @@ struct WebpaintApp {
 
 impl Default for WebpaintApp {
     fn default() -> Self {
+        let mut canvas = paint::Canvas::new();
+        // Normalize the browser's macOS wheel sign so scroll-up = zoom in
+        // on every platform (see web::wheel_sign for the details).
+        canvas.set_wheel_sign(web::wheel_sign());
         Self {
-            canvas: paint::Canvas::new(),
+            canvas,
             file: web::FileState::new(),
         }
     }

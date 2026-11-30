@@ -96,6 +96,10 @@ pub struct Canvas {
     // Track the last mouse position for pen preview rendering.
     pub(crate) last_mouse_pos: Option<egui::Pos2>,
 
+    // Wheel-direction sign for scroll zoom: -1 on macOS (browsers report the
+    // mouse-wheel sign flipped there), +1 elsewhere. See web::wheel_sign.
+    pub(crate) wheel_sign: f32,
+
     // --- PERSISTENCE STATE ---
     /// Whether the canvas has been modified since last save/load.
     /// If true and user tries to close, we prompt to save first.
@@ -120,6 +124,7 @@ impl Canvas {
 
             base_pen_size: BASE_PEN_SIZE,
             last_mouse_pos: None, // No mouse position until the user moves it
+            wheel_sign: 1.0, // Overridden from the platform in web::wheel_sign
 
             // --- PERSISTENCE STATE ---
             has_unsaved_changes: false,
@@ -141,6 +146,11 @@ impl Canvas {
         } else {
             self.zoom = (self.zoom * factor).clamp(0.25, 50.0);
         }
+    }
+
+    /// Set the wheel-direction sign for scroll zoom (see `web::wheel_sign`).
+    pub fn set_wheel_sign(&mut self, sign: f32) {
+        self.wheel_sign = sign;
     }
 
     /// Convert our internal [f32; 4] (RGBA in 0..1) to egui's Color32.
@@ -305,33 +315,29 @@ impl Canvas {
 
                 self.last_canvas_center = Some(response.rect.center());
 
-                // --- POINTER COORDINATE REBASE ---
-                // In egui 0.34 the Painter paints in the Ui's (window) coordinate
-                // space — the rect-offset that pre-0.34 painters applied is gone.
-                // But `interact_pointer_pos()` reports positions relative to the
-                // allocated rect's top-left (it subtracts the rect origin).
-                // Rebase onto the painter's space, or everything we draw lands
-                // shifted up by the menu+toolbar height (the rect origin).
-                let rect_min = response.rect.min;
-                let to_painter_space =
-                    |p: egui::Pos2| egui::pos2(p.x + rect_min.x, p.y + rect_min.y);
+                // --- POINTER COORDINATES ---
+                // egui 0.34: `interact_pointer_pos()` and `pointer_hover_pos()`
+                // both report ABSOLUTE window (viewport) coordinates. The
+                // response's pos is the raw PointerState position (egui
+                // context.rs sets it from the pointer events — no rect
+                // subtraction), and the painter from `allocate_painter` paints
+                // in the same absolute space (clip only). Input and painter
+                // share one space, so positions are used directly. Adding the
+                // rect origin (the 0.33-era assumption) shifted every click
+                // down by the menu+toolbar height — fixed in 0.4.5.
 
                 // Track mouse position for the pen preview circle on both hover
                 // and active click/drag so the ring is visible before dragging.
-                self.last_mouse_pos = response
-                    .interact_pointer_pos()
-                    .map(to_painter_space)
-                    .or_else(|| {
-                        if response.hovered() {
-                            ui.ctx().pointer_hover_pos()
-                        } else {
-                            None
-                        }
-                    });
+                self.last_mouse_pos = response.interact_pointer_pos().or_else(|| {
+                    if response.hovered() {
+                        ui.ctx().pointer_hover_pos()
+                    } else {
+                        None
+                    }
+                });
 
                 // --- INPUT HANDLING ---
-                if let Some(local_pos) = response.interact_pointer_pos() {
-                    let mouse_pos = to_painter_space(local_pos);
+                if let Some(mouse_pos) = response.interact_pointer_pos() {
                     // Convert screen coordinates → world coordinates.
                     // This is the inverse of the render transform, so drawing
                     // happens in a coordinate system independent of zoom/pan.
@@ -339,11 +345,20 @@ impl Canvas {
                     let pos = egui::pos2(world_pos.x, world_pos.y);
 
                     // Determine what tool we're using and at what size.
+                    // `dragged_by` requires a non-zero drag delta, which a
+                    // stationary click never produces — also accept a plain
+                    // button press on the canvas so a single click paints a dot.
+                    let buttons =
+                        ui.input(|i| (i.pointer.primary_down(), i.pointer.secondary_down()));
                     let (size_mult, is_eraser) =
-                        if response.dragged_by(egui::PointerButton::Secondary) {
+                        if response.dragged_by(egui::PointerButton::Secondary)
+                            || (response.hovered() && buttons.1)
+                        {
                             // Right-click = eraser, scaled up for convenience.
                             (self.brush_size.eraser_multiplier(), true)
-                        } else if response.dragged_by(egui::PointerButton::Primary) {
+                        } else if response.dragged_by(egui::PointerButton::Primary)
+                            || (response.hovered() && buttons.0)
+                        {
                             // Left-click = brush.
                             (self.brush_size.multiplier(), false)
                         } else {
@@ -399,30 +414,51 @@ impl Canvas {
                     self.pan += response.drag_delta();
                 }
 
-                // Scroll wheel = zoom. Using exponential scaling so zoom feels
-                // consistent at every level (zooming from 1x→2x feels the same
-                // as zooming from 10x→20x). Linear scaling makes high-zoom feel
-                // too fast and low-zoom too sluggish.
-                let scroll_steps = ui.input(|i| {
-                    i.raw
-                        .events
-                        .iter()
-                        .filter_map(|event| {
-                            if let egui::Event::MouseWheel { delta, .. } = event {
-                                Some(delta.y)
-                            } else {
-                                None
+                // --- SCROLL WHEEL / PINCH = ZOOM AROUND THE CURSOR ---
+                //
+                // The wheel delta is normalized per unit (a mouse reports
+                // Line/Page, a trackpad reports Pixel) so every device zooms
+                // at the same rate, and the scale is exponential: a given
+                // amount of scrolling multiplies the view the same way at 1x
+                // as at 20x. `wheel_sign` flips the delta on macOS, where
+                // browsers report the mouse-wheel sign inverted, so
+                // "scroll up = zoom in" holds on every platform.
+                let (wheel_px, pinch) = ui.input(|i| {
+                    let mut wheel_px = 0.0_f32;
+                    let mut pinch = 1.0_f32;
+                    for event in &i.raw.events {
+                        match event {
+                            egui::Event::MouseWheel { unit, delta, .. } => {
+                                let px = match unit {
+                                    egui::MouseWheelUnit::Point => delta.y,
+                                    egui::MouseWheelUnit::Line => delta.y * 30.0,
+                                    egui::MouseWheelUnit::Page => delta.y * 100.0,
+                                };
+                                wheel_px += px;
                             }
-                        })
-                        .sum::<f32>() // sum all wheel events this frame into one delta
+                            // Ctrl+wheel / trackpad pinch arrives pre-scaled
+                            // by the platform layer (eframe tunes the speed),
+                            // so it is folded in as-is.
+                            egui::Event::Zoom(factor) => pinch *= factor,
+                            _ => {}
+                        }
+                    }
+                    (wheel_px, pinch)
                 });
 
-                if scroll_steps != 0.0
-                    && let Some(mouse_pos) = ui.ctx().pointer_hover_pos()
-                {
-                    // Exponential zoom: multiply rather than add.
-                    // 0.1 per scroll tick gives a smooth, natural feel.
-                    self.zoom_around(1.0 + scroll_steps * 0.1, mouse_pos);
+                let zoom_factor = if wheel_px != 0.0 {
+                    (wheel_px * self.wheel_sign * 0.0022).exp().clamp(0.5, 2.0)
+                } else {
+                    1.0
+                };
+
+                if zoom_factor != 1.0 || pinch != 1.0 {
+                    // Anchor at the cursor; if the pointer is outside the window
+                    // (no hover position), fall back to the canvas center.
+                    let anchor = ui.ctx().pointer_hover_pos().or(self.last_canvas_center);
+                    if let Some(anchor) = anchor {
+                        self.zoom_around(zoom_factor * pinch, anchor);
+                    }
                 }
 
                 // --- RENDERING ---
