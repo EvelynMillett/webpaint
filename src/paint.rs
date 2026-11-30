@@ -124,7 +124,7 @@ impl Canvas {
 
             base_pen_size: BASE_PEN_SIZE,
             last_mouse_pos: None, // No mouse position until the user moves it
-            wheel_sign: 1.0, // Overridden from the platform in web::wheel_sign
+            wheel_sign: 1.0,      // Overridden from the platform in web::wheel_sign
 
             // --- PERSISTENCE STATE ---
             has_unsaved_changes: false,
@@ -350,21 +350,21 @@ impl Canvas {
                     // button press on the canvas so a single click paints a dot.
                     let buttons =
                         ui.input(|i| (i.pointer.primary_down(), i.pointer.secondary_down()));
-                    let (size_mult, is_eraser) =
-                        if response.dragged_by(egui::PointerButton::Secondary)
-                            || (response.hovered() && buttons.1)
-                        {
-                            // Right-click = eraser, scaled up for convenience.
-                            (self.brush_size.eraser_multiplier(), true)
-                        } else if response.dragged_by(egui::PointerButton::Primary)
-                            || (response.hovered() && buttons.0)
-                        {
-                            // Left-click = brush.
-                            (self.brush_size.multiplier(), false)
-                        } else {
-                            // Not drawing — skip stroke logic but keep rendering.
-                            (0.0, false)
-                        };
+                    let (size_mult, is_eraser) = if response
+                        .dragged_by(egui::PointerButton::Secondary)
+                        || (response.hovered() && buttons.1)
+                    {
+                        // Right-click = eraser, scaled up for convenience.
+                        (self.brush_size.eraser_multiplier(), true)
+                    } else if response.dragged_by(egui::PointerButton::Primary)
+                        || (response.hovered() && buttons.0)
+                    {
+                        // Left-click = brush.
+                        (self.brush_size.multiplier(), false)
+                    } else {
+                        // Not drawing — skip stroke logic but keep rendering.
+                        (0.0, false)
+                    };
 
                     if size_mult > 0.0 {
                         // Choose color: eraser paints with the background color,

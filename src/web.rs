@@ -476,11 +476,7 @@ pub fn wheel_sign() -> f32 {
             .and_then(|w| w.navigator().user_agent().ok())
             .unwrap_or_default()
             .to_lowercase();
-        if ua.contains("mac") {
-            -1.0
-        } else {
-            1.0
-        }
+        if ua.contains("mac") { -1.0 } else { 1.0 }
     }
     #[cfg(not(target_arch = "wasm32"))]
     1.0
