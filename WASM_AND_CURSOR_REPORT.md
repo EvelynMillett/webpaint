@@ -1419,48 +1419,53 @@ panic = "abort"    # No panic unwinding (smaller wasm)
 
 ---
 
-## 4. Deferred to next version (open questions & known logic errors)
+## 4. Next-version backlog — status
 
-1. **Visual post-fix check (do this first)** — by eye in the native window or browser:
-   a dot and the preview ring should land *under* the cursor; a right-button
-   drag should erase exactly what the ring shows; after wheel-zoom + pan,
-   existing strokes must stay where they were drawn.
-2. **Zoom-dependent preview size** — the preview ring is a constant *screen*
-   size (`base_pen_size * multiplier`), but stored strokes scale with zoom
-   (`world_thickness * zoom`). Once zoom ≠ 1 the ring no longer represents the
-   on-screen size of *existing* strokes (it represents the *next* stroke).
-   Design decision needed: keep as-is, or scale the ring with zoom to match
-   existing strokes.
-3. **Preview only appears after 1 px of drag** — pressing a button and staying
-   still flips the ring color (brush↔eraser) but the ring itself only renders
-   once the pointer moves; a stationary press looks like a no-op.
-4. **Dead code** — `FileState::load_from_file` (`src/web.rs`) is never called on
-   wasm builds (dead-code warning on the wasm target; the wasm load path goes
-   through `poll_pending` + `load_from_json`). Either use it or `#[cfg]` it.
-   (The pre-refactor `src/ui/*.rs` files were already removed in the refactor.)
-5. **Trunk `{{__trunk_address__}}` placeholder** left in the release dist — the
-   hot-reload stub dials `ws://{{__trunk_address__}}…` every 30 s and spams
-   `ERR_NAME_NOT_RESOLVED`. Strip in release builds or disable the stub.
-6. **`dist/` tracking** — untracked and *not* git-ignored. Decide: ignore it
-   (build artifact) or commit it as a deployable.
-7. **Single-window / unit-zoom assumption** — the coordinate rebase (§2.1) and
-   the wheel-zoom anchor assume a window at (0,0) with `gui_zoom == 1` (the
-   eframe default). If `ctx.set_zoom_factor` or multi-window support is ever
-   added, `to_painter_space` and the zoom anchor math must be revisited.
-8. **Close dialog rendered twice** — `FileState::handle_close_response` and the
-   "UNSAVED CHANGES DIALOG" block inside `render_dialogs` **both** render
-   `egui::Window::new("Save changes?")` when `show_close_dialog` is true, and
-   both run every frame from `WebpaintApp::ui` → two overlapping dialogs with
-   duplicate buttons. The refactor moved the dialog into `render_dialogs` but
-   left the older copy in `handle_close_response`. Remove one.
-9. **Close-dialog "Save" with no file path silently drops the save** — in *both*
-   copies of the close dialog, the `else` branch of the Save button says
-   `// No file yet — open "Save As" dialog.` but only sets
-   `show_close_dialog = false` — it never sets `show_save_dialog = true`, so
-   the user's save is silently discarded. (In the native build this path is
-   reachable: File > Close with unsaved changes but no file ever saved.)
-10. **View-menu zoom anchors at world origin, not view center** — `Zoom In`/
-    `Zoom Out` mutate `canvas.zoom` without adjusting `canvas.pan`, so the view
-    jumps (the world point at screen (0,0) stays fixed instead of the view
-    center). The wheel-zoom path does it right (keeps the cursor's world point
-    stationary); the menu should match that behavior.
+**Implemented in the follow-up commit (from the gemini4-neon review of this
+document, files staged in `response/` and merged):**
+
+- **§4.3 (preview on hover / stationary press)** — `last_mouse_pos` now falls
+  back to `ui.ctx().pointer_hover_pos()` while `response.hovered()`; the
+  eraser-preview gate additionally treats a stationary right-button press
+  (`is_pointer_button_down_on() && pointer.secondary_down()`) as eraser, so the
+  ring flips size/color immediately on press.
+- **§4.4 (wasm dead code)** — `save_to_file` *and* `load_from_file` are gated
+  `#[cfg(not(target_arch = "wasm32"))]`; the wasm release build now compiles
+  with **zero warnings**.
+- **§4.8 (duplicate close dialog)** — `handle_close_response` deleted (and its
+  call in `WebpaintApp::ui`); "Save changes?" renders once in `render_dialogs`.
+- **§4.9 (save-before-close)** — new `close_after_save` flag: the close-dialog
+  Save button with no file path now opens "Save Canvas As" and closes the app
+  only after a successful save (native `save_to_file` path and the wasm
+  `pending_save`, whose type changed to `Result<bool, String>` to distinguish
+  saved / cancelled / write-error). Cancel aborts the close instead of
+  discarding.
+- **§4.10 (View-menu zoom anchor)** — `Canvas` caches `last_canvas_center`
+  (the canvas rect center, in window space) each frame; `zoom_around` / new
+  `zoom_at_center` use the same world-stationary math as wheel-zoom, so View
+  > Zoom In/Out keep the view center fixed. Wheel-zoom now calls
+  `zoom_around` too (deduped).
+
+**Still open:**
+
+1. **§4.1 — Visual post-fix check** — by eye: dot/ring under the cursor;
+   right-drag erases exactly what the ring shows; after wheel-zoom + pan,
+   existing strokes stay put; View > Zoom In/Out holds the view center;
+   close-with-unsaved-changes → Save As → app closes on save.
+2. **§4.2 — Zoom-dependent preview size** — left as-is (by design): the ring
+   shows the *next* stroke's screen size, which is what you are about to paint
+   (`world_thickness` divides by zoom). Changing it means switching to a
+   world-constant brush model — a feature decision, not a bug.
+3. **§4.5 — Trunk `{{__trunk_address__}}` stub in release** — gemini's proposed
+   fix (switch `index.html` to `<link data-trunk rel="rust" />` so Trunk
+   manages the loader and omits the reload script in release) is **not yet
+   applied**; the console still logs the ws error every 30 s.
+4. **§4.6 — `dist/` tracking** — still untracked and not git-ignored; needs a
+   decision (ignore it, or deploy from the branch).
+5. **§4.7 — Single-window / unit-zoom assumption** — unchanged: the rebase and
+   zoom-anchor math assume window at (0,0) with `gui_zoom == 1`; revisit if
+   `ctx.set_zoom_factor` or multi-window support is added.
+
+Note: `Canvas::render` (cc 23) and `FileState::render_dialogs` (cc 27) have
+grown past the cyclomatic-complexity advisory threshold — candidates for
+extraction (preview drawing, dialog blocks) during next-version cleanup.

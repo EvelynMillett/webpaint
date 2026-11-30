@@ -46,9 +46,6 @@ impl eframe::App for WebpaintApp {
             // Signal to eframe that we want to close.
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
-
-        // Handle the close dialog response.
-        self.file.handle_close_response(ui, &mut self.canvas);
     }
 }
 

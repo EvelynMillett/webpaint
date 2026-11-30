@@ -83,6 +83,10 @@ pub struct Canvas {
     pub(crate) pan: egui::Vec2,
     pub(crate) zoom: f32,
 
+    // Cached center of the canvas rect in painter/window space, used as the
+    // anchor for View > Zoom In / Zoom Out.
+    pub(crate) last_canvas_center: Option<egui::Pos2>,
+
     // Current tool state — brush size as an enum (no float-comparison bugs!)
     pub(crate) brush_size: BrushSize,
 
@@ -111,6 +115,7 @@ impl Canvas {
 
             pan: egui::Vec2::ZERO,
             zoom: 1.0, // Start at 1x — users can zoom in/out from a neutral position
+            last_canvas_center: None,
             brush_size: BrushSize::default(), // Medium — the sensible default
 
             base_pen_size: BASE_PEN_SIZE,
@@ -118,6 +123,23 @@ impl Canvas {
 
             // --- PERSISTENCE STATE ---
             has_unsaved_changes: false,
+        }
+    }
+
+    /// Scale zoom by `factor` while keeping the world point under `anchor`
+    /// (in painter/window space) stationary on screen.
+    pub fn zoom_around(&mut self, factor: f32, anchor: egui::Pos2) {
+        let world_anchor = (anchor.to_vec2() - self.pan) / self.zoom;
+        self.zoom = (self.zoom * factor).clamp(0.25, 50.0);
+        self.pan = anchor.to_vec2() - world_anchor * self.zoom;
+    }
+
+    /// Scale zoom by `factor` anchored at the center of the canvas viewport.
+    pub fn zoom_at_center(&mut self, factor: f32) {
+        if let Some(center) = self.last_canvas_center {
+            self.zoom_around(factor, center);
+        } else {
+            self.zoom = (self.zoom * factor).clamp(0.25, 50.0);
         }
     }
 
@@ -281,6 +303,8 @@ impl Canvas {
                 let (response, painter) =
                     ui.allocate_painter(canvas_size, egui::Sense::click_and_drag());
 
+                self.last_canvas_center = Some(response.rect.center());
+
                 // --- POINTER COORDINATE REBASE ---
                 // In egui 0.34 the Painter paints in the Ui's (window) coordinate
                 // space — the rect-offset that pre-0.34 painters applied is gone.
@@ -289,13 +313,21 @@ impl Canvas {
                 // Rebase onto the painter's space, or everything we draw lands
                 // shifted up by the menu+toolbar height (the rect origin).
                 let rect_min = response.rect.min;
-                let to_painter_space = |p: egui::Pos2| {
-                    egui::pos2(p.x + rect_min.x, p.y + rect_min.y)
-                };
+                let to_painter_space =
+                    |p: egui::Pos2| egui::pos2(p.x + rect_min.x, p.y + rect_min.y);
 
-                // Track mouse position for the pen preview circle.
-                self.last_mouse_pos =
-                    response.interact_pointer_pos().map(to_painter_space);
+                // Track mouse position for the pen preview circle on both hover
+                // and active click/drag so the ring is visible before dragging.
+                self.last_mouse_pos = response
+                    .interact_pointer_pos()
+                    .map(to_painter_space)
+                    .or_else(|| {
+                        if response.hovered() {
+                            ui.ctx().pointer_hover_pos()
+                        } else {
+                            None
+                        }
+                    });
 
                 // --- INPUT HANDLING ---
                 if let Some(local_pos) = response.interact_pointer_pos() {
@@ -388,18 +420,9 @@ impl Canvas {
                 if scroll_steps != 0.0
                     && let Some(mouse_pos) = ui.ctx().pointer_hover_pos()
                 {
-                    // Zoom toward the mouse cursor: convert to world space,
-                    // apply zoom, then convert back. This keeps the point
-                    // under your cursor stationary during zoom.
-                    let world_mouse = (mouse_pos.to_vec2() - self.pan) / self.zoom;
-
                     // Exponential zoom: multiply rather than add.
                     // 0.1 per scroll tick gives a smooth, natural feel.
-                    self.zoom *= 1.0 + scroll_steps * 0.1;
-                    self.zoom = self.zoom.clamp(0.25, 50.0); // wider range than before
-
-                    // Adjust pan so the world point under the cursor stays put.
-                    self.pan = mouse_pos.to_vec2() - world_mouse * self.zoom;
+                    self.zoom_around(1.0 + scroll_steps * 0.1, mouse_pos);
                 }
 
                 // --- RENDERING ---
@@ -447,10 +470,11 @@ impl Canvas {
                 // This is critical for precision work — you can't draw what you can't see.
                 if let Some(mouse_pos) = self.last_mouse_pos {
                     // Match the size (and color) of what the stroke will actually
-                    // render as: eraser drags use the 4x eraser multiplier, so the
-                    // preview ring must too — otherwise the ring shows 1/4 of the
-                    // real eraser footprint.
-                    let is_eraser = response.dragged_by(egui::PointerButton::Secondary);
+                    // render as: eraser drags (or stationary right-button presses)
+                    // use the 4x eraser multiplier.
+                    let is_eraser = response.dragged_by(egui::PointerButton::Secondary)
+                        || (response.is_pointer_button_down_on()
+                            && ui.input(|i| i.pointer.secondary_down()));
                     let size_mult = if is_eraser {
                         self.brush_size.eraser_multiplier()
                     } else {

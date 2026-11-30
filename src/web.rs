@@ -17,6 +17,10 @@ pub struct FileState {
     /// Set to true after user clicks "Save" or "Don't Save" in the close dialog.
     pub(crate) awaiting_close_confirmation: bool,
 
+    /// Whether a pending "Save As" dialog was triggered from the close prompt
+    /// and should close the app once the save succeeds.
+    pub(crate) close_after_save: bool,
+
     /// Whether we're currently showing the "unsaved changes" dialog.
     pub(crate) show_close_dialog: bool,
 
@@ -32,8 +36,9 @@ pub struct FileState {
     #[cfg(target_arch = "wasm32")]
     pub(crate) pending_load: std::sync::Arc<std::sync::Mutex<Option<Result<String, String>>>>,
 
+    /// Ok(true) = saved, Ok(false) = user cancelled, Err(msg) = write error.
     #[cfg(target_arch = "wasm32")]
-    pub(crate) pending_save: std::sync::Arc<std::sync::Mutex<Option<Option<String>>>>,
+    pub(crate) pending_save: std::sync::Arc<std::sync::Mutex<Option<Result<bool, String>>>>,
 }
 
 impl FileState {
@@ -41,6 +46,7 @@ impl FileState {
         Self {
             current_file_path: None,
             awaiting_close_confirmation: false,
+            close_after_save: false,
             show_close_dialog: false,
             error_message: None,
 
@@ -57,6 +63,7 @@ impl FileState {
     }
 
     /// Save the current canvas to a JSON file. Returns an error message if it fails.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn save_to_file(
         &mut self,
         canvas: &mut Canvas,
@@ -78,6 +85,7 @@ impl FileState {
     }
 
     /// Load a canvas from a JSON file. Returns an error message if it fails.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn load_from_file(
         &mut self,
         canvas: &mut Canvas,
@@ -96,53 +104,6 @@ impl FileState {
         None // Success — no error message
     }
 
-    /// Handle the user's response to the close dialog.
-    pub(crate) fn handle_close_response(&mut self, ui: &egui::Ui, canvas: &mut Canvas) {
-        if !self.show_close_dialog {
-            return;
-        }
-
-        egui::Window::new("Save changes?")
-            .collapsible(false)
-            .resizable(false)
-            .show(ui.ctx(), |ui| {
-                ui.label("You have unsaved changes. What would you like to do?");
-                ui.separator();
-
-                // Save and close — opens a file picker dialog.
-                if ui.button("Save").clicked() {
-                    // If we already have a file path, save directly.
-                    if let Some(ref path) = self.current_file_path.clone() {
-                        // Clone the path to avoid borrow checker issues.
-                        if let Some(err) = self.save_to_file(canvas, path) {
-                            self.error_message = Some(err);
-                        } else {
-                            // Save succeeded — close the app.
-                            self.show_close_dialog = false;
-                            self.awaiting_close_confirmation = true; // Signal to eframe that we want to close
-                        }
-                    } else {
-                        // No file yet — open "Save As" dialog.
-                        self.show_close_dialog = false;
-                    }
-                }
-
-                // Don't save — discard changes and close.
-                if ui.button("Don't Save").clicked() {
-                    self.show_close_dialog = false;
-                    self.awaiting_close_confirmation = true; // Signal to eframe that we want to close
-                }
-
-                // Cancel — go back to drawing.
-                if ui.button("Cancel").clicked() {
-                    self.show_close_dialog = false;
-                }
-
-                ui.separator();
-                ui.label("This dialog will appear again if you make more changes.");
-            });
-    }
-
     pub(crate) fn render_menu(&mut self, ui: &mut egui::Ui, canvas: &mut Canvas) {
         // --- MENU BAR (top of window, native feel on all platforms) ---
         egui::MenuBar::new().ui(ui, |ui| {
@@ -155,6 +116,7 @@ impl FileState {
                     self.show_load_dialog = true;
                 }
                 if ui.button("Save As...").clicked() {
+                    self.close_after_save = false;
                     self.show_save_dialog = true;
                 }
                 ui.separator();
@@ -177,10 +139,10 @@ impl FileState {
             // View menu
             ui.menu_button("View", |ui| {
                 if ui.button("Zoom In").clicked() {
-                    canvas.zoom = (canvas.zoom * 1.5).min(50.0);
+                    canvas.zoom_at_center(1.5);
                 }
                 if ui.button("Zoom Out").clicked() {
-                    canvas.zoom = (canvas.zoom / 1.5).max(0.25);
+                    canvas.zoom_at_center(1.0 / 1.5);
                 }
                 if ui.button("Reset Zoom").clicked() {
                     canvas.zoom = 1.0;
@@ -207,6 +169,7 @@ impl FileState {
             self.show_load_dialog = true;
         }
         if cmd && ui.input(|i| i.key_pressed(egui::Key::S)) {
+            self.close_after_save = false;
             self.show_save_dialog = true;
         }
         if cmd && ui.input(|i| i.key_pressed(egui::Key::W)) {
@@ -302,12 +265,17 @@ impl FileState {
                                 if let Some(err) = self.save_to_file(canvas, &path) {
                                     self.error_message = Some(err);
                                 } else {
-                                    // Save succeeded — close the dialog.
+                                    // Save succeeded — close the dialog (and app if closing).
                                     self.show_save_dialog = false;
+                                    if self.close_after_save {
+                                        self.close_after_save = false;
+                                        self.awaiting_close_confirmation = true;
+                                    }
                                 }
                             } else {
-                                // User cancelled — close the dialog.
+                                // User cancelled — close the dialog and abort close.
                                 self.show_save_dialog = false;
+                                self.close_after_save = false;
                             }
                         }
                         #[cfg(target_arch = "wasm32")]
@@ -324,12 +292,12 @@ impl FileState {
                                             .await
                                         {
                                             Some(file) => match file.write(json.as_bytes()).await {
-                                                Ok(()) => None,
+                                                Ok(()) => Ok(true),
                                                 Err(e) => {
-                                                    Some(format!("Failed to write file: {}", e))
+                                                    Err(format!("Failed to write file: {}", e))
                                                 }
                                             },
-                                            None => None,
+                                            None => Ok(false),
                                         };
                                         *pending.lock().unwrap() = Some(result);
                                         ctx.request_repaint();
@@ -343,6 +311,7 @@ impl FileState {
                     }
                     if ui.button("Cancel").clicked() {
                         self.show_save_dialog = false;
+                        self.close_after_save = false;
                     }
                 });
         }
@@ -356,21 +325,29 @@ impl FileState {
                     ui.label("You have unsaved changes. What would you like to do?");
                     ui.separator();
 
-                    // Save and close — opens a file picker dialog.
+                    // Save and close — saves directly if a path exists, otherwise
+                    // opens "Save As" and closes once the save succeeds.
                     if ui.button("Save").clicked() {
-                        // If we already have a file path, save directly.
-                        if let Some(ref path) = self.current_file_path.clone() {
-                            // Clone the path to avoid borrow checker issues.
-                            if let Some(err) = self.save_to_file(canvas, path) {
-                                self.error_message = Some(err);
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            if let Some(ref path) = self.current_file_path.clone() {
+                                if let Some(err) = self.save_to_file(canvas, path) {
+                                    self.error_message = Some(err);
+                                } else {
+                                    self.show_close_dialog = false;
+                                    self.awaiting_close_confirmation = true;
+                                }
                             } else {
-                                // Save succeeded — close the app.
                                 self.show_close_dialog = false;
-                                self.awaiting_close_confirmation = true; // Signal to eframe that we want to close
+                                self.show_save_dialog = true;
+                                self.close_after_save = true;
                             }
-                        } else {
-                            // No file yet — open "Save As" dialog.
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        {
                             self.show_close_dialog = false;
+                            self.show_save_dialog = true;
+                            self.close_after_save = true;
                         }
                     }
 
@@ -432,12 +409,21 @@ impl FileState {
             let pending_save = self.pending_save.lock().unwrap().take();
             if let Some(result) = pending_save {
                 match result {
-                    Some(err) => {
-                        self.error_message = Some(err);
-                    }
-                    None => {
-                        canvas.has_unsaved_changes = false;
+                    Ok(true) => {
+                        canvas.mark_saved();
                         self.show_save_dialog = false;
+                        if self.close_after_save {
+                            self.close_after_save = false;
+                            self.awaiting_close_confirmation = true;
+                        }
+                    }
+                    Ok(false) => {
+                        // User cancelled the browser save dialog.
+                        self.show_save_dialog = false;
+                        self.close_after_save = false;
+                    }
+                    Err(err) => {
+                        self.error_message = Some(err);
                     }
                 }
             }
