@@ -90,7 +90,11 @@ is active — i.e., it shows exactly what the stroke will render.
 
 ---
 
-## 3. Complete current source (commit `73396ea`)
+## 3. Complete source (state at commit `73396ea`)
+
+> Note: the five §4 fixes were merged in follow-up commit `183c767` — the
+> listings below predate them (see `response/` for the exact reviewed files
+> and §4 for the diff summary). Everything else in this document still applies.
 
 ### `src/main.rs`
 
