@@ -337,15 +337,17 @@ impl Canvas {
                 // the rect origin (the 0.33-era assumption) shifted every click
                 // down by the menu+toolbar height — fixed in 0.4.5.
 
-                // Use the same layer-local hover position for the preview and
-                // stroke input, whether or not a button is down. Fall back to
-                // the captured interaction position only after dragging out
-                // of the canvas. Raw context pointer positions are global and
-                // can diverge from this painter's layer coordinates.
-                let pointer_pos = response
-                    .hover_pos()
+                // Use the latest context hover position filtered by the canvas rect
+                // (avoiding layout-pass `hovered()` lag at high polling rates like 250Hz+)
+                // or fall back to interaction pointer position when dragging out.
+                let pointer_pos = ui.ctx().pointer_hover_pos()
+                    .filter(|pos| response.rect.contains(*pos))
                     .or_else(|| response.interact_pointer_pos());
                 self.last_mouse_pos = pointer_pos;
+
+                if pointer_pos.is_some() || response.is_pointer_button_down_on() {
+                    ui.ctx().request_repaint();
+                }
 
                 // --- INPUT HANDLING ---
                 if let Some(mouse_pos) = pointer_pos {
