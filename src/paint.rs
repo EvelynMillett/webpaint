@@ -181,6 +181,14 @@ impl Canvas {
         ];
     }
 
+    /// Reset the camera to the identity view (and flag the document changed,
+    /// since the camera is part of the serialized state).
+    pub fn reset_view(&mut self) {
+        self.zoom = 1.0;
+        self.pan = egui::Vec2::ZERO;
+        self.mark_modified();
+    }
+
     /// Mark the canvas as modified (user drew something).
     pub fn mark_modified(&mut self) {
         self.has_unsaved_changes = true;
@@ -412,6 +420,11 @@ impl Canvas {
                 // Middle mouse drag = pan the canvas.
                 if response.dragged_by(egui::PointerButton::Middle) {
                     self.pan += response.drag_delta();
+                }
+
+                // Double-click on the canvas resets the view.
+                if response.double_clicked() {
+                    self.reset_view();
                 }
 
                 // --- SCROLL WHEEL / PINCH = ZOOM AROUND THE CURSOR ---

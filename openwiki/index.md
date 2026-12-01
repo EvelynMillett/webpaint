@@ -13,7 +13,7 @@ generated:
 Webpaint is a paint application built on **egui 0.34 / eframe 0.34** with two
 targets: a native desktop window (`eframe::run_native`) and the Web
 (`eframe::WebRunner` compiled to `wasm32-unknown-unknown`). The current version
-is 0.5.
+is 0.4.5.
 
 ## Navigation
 

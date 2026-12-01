@@ -41,7 +41,7 @@ pan = anchor - world_anchor * zoom;
 
 `zoom_at_center` is the same with the canvas center as anchor.
 
-## Wheel → zoom (the v0.5 rework)
+## Wheel → zoom (the 0.4.5 rework)
 
 Wheel events accumulate into a pixel budget, then map through an
 **exponential** curve:

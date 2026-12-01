@@ -75,8 +75,7 @@ Rules that keep it deployable anywhere:
 
 | Version | Highlights |
 |---|---|
-| 0.4.5 | Cursor fix — pointer positions kept in egui absolute space (no rect-origin subtraction); eraser preview matches render geometry; stationary click paints a dot |
-| 0.5 (current) | Scroll-zoom rework — exponential scale with per-frame clamp, wheel-unit normalization, `wheel_sign` macOS inversion; client gemini4-neon review applied (see `response/chat.md`); rfd file dialogs, JSON persistence |
+| 0.4.5 (current) | Cursor coordinate fix (pointer positions stay in egui absolute space; eraser preview matches render geometry; stationary click paints a dot); scroll-zoom rework (exponential scale with per-frame clamp, wheel-unit normalization, `wheel_sign` macOS inversion); client gemini4-neon review applied (see `response/chat.md`); rfd file dialogs; JSON persistence |
 
 The version string appears in `Cargo.toml`, in the `Webpaint v{version}`
 menu title, and in every saved `.json` canvas file.

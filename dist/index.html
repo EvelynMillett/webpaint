@@ -6,9 +6,9 @@
     <title>Webpaint</title>
     
 <script type="module">
-import init, * as bindings from '/webpaint-d5af66677fd7670a.js';
+import init, * as bindings from '/webpaint-cd992497bc779af8.js';
 
-const wasm = await init({ module_or_path: '/webpaint-6f415f30d145bbe5_bg.wasm' });
+const wasm = await init({ module_or_path: '/webpaint-5fb35d76ddc2a3fe_bg.wasm' });
 
 
 window.wasmBindings = bindings;
@@ -37,7 +37,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
             height: 100%;
         }
     </style>
-<link rel="modulepreload" href="/webpaint-d5af66677fd7670a.js" crossorigin="anonymous" integrity="sha384-08qn83UpKxbRQyGCylGtG8hBDANFwSZPE7GP8MS49bKSqm5XUdAai37ZvM21xIrP"><link rel="preload" href="/webpaint-6f415f30d145bbe5_bg.wasm" crossorigin="anonymous" integrity="sha384-U5r2qZxMhkkhaLFhtI74qcPoQ5mMANTwy0nRGq6VIi8H67Gjbu+jUQc7Dg4SGkDQ" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="/webpaint-cd992497bc779af8.js" crossorigin="anonymous" integrity="sha384-wil4ndQCwpWnE/y6tjfWKl/jbqCnmmDCRh9FHysWfM7PXS22dPpg3YziqwJp64hY"><link rel="preload" href="/webpaint-5fb35d76ddc2a3fe_bg.wasm" crossorigin="anonymous" integrity="sha384-fFMFCSWILGkiNZitpS9o5Ts8xDc4BZScPwN9oTfRsyNM2bLHtICTbTOJEuvdCmba" as="fetch" type="application/wasm"></head>
 <body>
     <canvas id="the_canvas_id"></canvas>
 </body>

@@ -121,11 +121,7 @@ impl FileState {
                 }
                 ui.separator();
                 if ui.button("Close").clicked() {
-                    if canvas.has_unsaved_changes {
-                        self.show_close_dialog = true;
-                    } else {
-                        self.awaiting_close_confirmation = true;
-                    }
+                    self.request_close(canvas);
                 }
             });
 
@@ -145,8 +141,7 @@ impl FileState {
                     canvas.zoom_at_center(1.0 / 1.5);
                 }
                 if ui.button("Reset Zoom").clicked() {
-                    canvas.zoom = 1.0;
-                    canvas.pan = egui::Vec2::ZERO;
+                    canvas.reset_view();
                 }
             });
 
@@ -157,6 +152,16 @@ impl FileState {
                 ui.label(format!("Webpaint v{}", env!("CARGO_PKG_VERSION")));
             });
         });
+    }
+
+    /// Shared close logic (File → Close and Ctrl/Cmd+W): prompt to save when
+    /// there are unsaved changes, otherwise signal eframe to close.
+    fn request_close(&mut self, canvas: &Canvas) {
+        if canvas.has_unsaved_changes {
+            self.show_close_dialog = true;
+        } else {
+            self.awaiting_close_confirmation = true;
+        }
     }
 
     pub(crate) fn handle_shortcuts(&mut self, ui: &mut egui::Ui, canvas: &mut Canvas) {
@@ -173,11 +178,10 @@ impl FileState {
             self.show_save_dialog = true;
         }
         if cmd && ui.input(|i| i.key_pressed(egui::Key::W)) {
-            if canvas.has_unsaved_changes {
-                self.show_close_dialog = true;
-            } else {
-                self.awaiting_close_confirmation = true;
-            }
+            self.request_close(canvas);
+        }
+        if !cmd && ui.input(|i| i.key_pressed(egui::Key::Delete)) {
+            canvas.clear_canvas();
         }
     }
 
@@ -367,8 +371,10 @@ impl FileState {
                 });
         }
 
-        // --- ERROR MESSAGE (shown at top of canvas) ---
-        if let Some(ref msg) = self.error_message {
+        // --- ERROR MESSAGE (top of canvas; stays until dismissed or next success) ---
+        if self.error_message.is_some() {
+            let msg = self.error_message.clone().unwrap();
+            let mut dismissed = false;
             egui::Frame::new()
                 .fill(egui::Color32::from_rgb(255, 100, 100))
                 .stroke(egui::Stroke::new(1.0_f32, egui::Color32::BLACK))
@@ -376,11 +382,15 @@ impl FileState {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label("⚠️");
-                        ui.label(msg);
+                        ui.label(&msg);
+                        if ui.small_button("dismiss").clicked() {
+                            dismissed = true;
+                        }
                     });
                 });
-            // Clear the error after showing it (one frame).
-            self.error_message = None;
+            if dismissed {
+                self.error_message = None;
+            }
         }
     }
 

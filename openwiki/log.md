@@ -10,7 +10,14 @@ generated:
 
 # Log
 
+- **2026-12-01** — Conformance pass (wiki↔code, code↔spec): rewrote
+  coordinate-model.md around the verified 0.34.3 semantics (0.33-era
+  rect-origin bug, absolute-space invariant, no `to_global` anywhere);
+  corrected version references throughout — the release is 0.4.5 on
+  egui/eframe 0.34.3, there is no 0.5/0.35 release; documented the new
+  double-click view reset, Delete shortcut, persistent error banner, and
+  `Canvas::reset_view`.
 - **2026-12-01** — Initial wiki (v0.1): 9 pages covering the system overview,
   coordinate model, stroke lifecycle, zoom/pan, the three source modules,
-  quickstart, and build/deploy. Written from the v0.5 source tree
+  quickstart, and build/deploy. Written from the v0.4.5 source tree
   (egui 0.34.3 / eframe 0.34.3, dual native + WASM targets).
