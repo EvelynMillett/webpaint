@@ -70,7 +70,7 @@ string deserialization, and `load_from_json` fallback behavior. See
 
 ## Version
 
-The package version in `Cargo.toml` is **0.4.5**; it appears in the menu bar
-(`Webpaint v0.4.5`) and is stamped into saved `.json` canvas files. The
+The package version in `Cargo.toml` is **0.5.0**; it appears in the menu bar
+(`Webpaint v0.5.0`) and is stamped into saved `.json` canvas files. The
 committed `dist/` must be rebuilt and re-committed whenever source changes —
 see [Build & deploy](operations/build-deploy.md).

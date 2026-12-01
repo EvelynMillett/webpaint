@@ -8,7 +8,7 @@
 <script type="module">
 import init, * as bindings from '/webpaint-8bfdcf793c116bb1.js';
 
-const wasm = await init({ module_or_path: '/webpaint-d2f46c665dfa206f_bg.wasm' });
+const wasm = await init({ module_or_path: '/webpaint-f38964e55c9d513f_bg.wasm' });
 
 
 window.wasmBindings = bindings;
@@ -17,6 +17,7 @@ window.wasmBindings = bindings;
 dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
 
 </script>
+    <link rel="stylesheet" href="/test-69281adef98a19e5.css" integrity="sha384-61+zelvLZmzKYkOk970EpivyC4x+RNMRazmgpS8YJkgnQaNTY+oUadIKRBvbIn0X"/>
     <style>
         html, body {
             overflow: hidden;
@@ -39,7 +40,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
             --webpaint-egui-theme: dark;
         }
     </style>
-<link rel="modulepreload" href="/webpaint-8bfdcf793c116bb1.js" crossorigin="anonymous" integrity="sha384-ocoRkQ8Eul6CmX+pEPs4w+Df9N3vytS8WixqD+e6cOfnpP/F2l1rK+Otf0BLZDbH"><link rel="preload" href="/webpaint-d2f46c665dfa206f_bg.wasm" crossorigin="anonymous" integrity="sha384-rOfAs2498EK2BSigzI4IrupyYTbGLtMHCdz/4cK4VSQBNyTH+SDQ/yw8Lg8KYByM" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="/webpaint-8bfdcf793c116bb1.js" crossorigin="anonymous" integrity="sha384-ocoRkQ8Eul6CmX+pEPs4w+Df9N3vytS8WixqD+e6cOfnpP/F2l1rK+Otf0BLZDbH"><link rel="preload" href="/webpaint-f38964e55c9d513f_bg.wasm" crossorigin="anonymous" integrity="sha384-WnRDVu5OXzyz+DsnqshuihV6U7ok0cQFU/TZK9XLYoDl9AwXbpASptHing+qm+tf" as="fetch" type="application/wasm"></head>
 <body>
     <canvas id="the_canvas_id"></canvas>
 </body>

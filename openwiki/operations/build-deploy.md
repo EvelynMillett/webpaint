@@ -75,7 +75,7 @@ Rules that keep it deployable anywhere:
 
 | Version | Highlights |
 |---|---|
-| 0.4.5 (current) | Cursor coordinate fix (pointer positions stay in egui absolute space; eraser preview matches render geometry; stationary click paints a dot); scroll-zoom rework (exponential scale with per-frame clamp, wheel-unit normalization, `wheel_sign` macOS inversion); client gemini4-neon review applied (see `response/chat.md`); rfd file dialogs; JSON persistence |
+| 0.5.0 (current) | Version bump to v0.5.0; reversed scroll direction (scrolling down zooms out); CSS theme bridge integration (`test.css` / `--webpaint-canvas-bg` & `--webpaint-egui-theme`); high polling rate (250Hz+) preview cursor lag fix; double-click view reset (4.4); Delete shortcut (4.6); persistent error banner |
 
 The version string appears in `Cargo.toml`, in the `Webpaint v{version}`
 menu title, and in every saved `.json` canvas file.

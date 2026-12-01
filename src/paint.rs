@@ -340,7 +340,9 @@ impl Canvas {
                 // Use the latest context hover position filtered by the canvas rect
                 // (avoiding layout-pass `hovered()` lag at high polling rates like 250Hz+)
                 // or fall back to interaction pointer position when dragging out.
-                let pointer_pos = ui.ctx().pointer_hover_pos()
+                let pointer_pos = ui
+                    .ctx()
+                    .pointer_hover_pos()
                     .filter(|pos| response.rect.contains(*pos))
                     .or_else(|| response.interact_pointer_pos());
                 self.last_mouse_pos = pointer_pos;
@@ -465,7 +467,7 @@ impl Canvas {
                 });
 
                 let zoom_factor = if wheel_px != 0.0 {
-                    (wheel_px * self.wheel_sign * 0.0022).exp().clamp(0.5, 2.0)
+                    (-wheel_px * self.wheel_sign * 0.0022).exp().clamp(0.5, 2.0)
                 } else {
                     1.0
                 };
