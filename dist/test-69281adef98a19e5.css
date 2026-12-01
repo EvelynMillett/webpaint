@@ -1,5 +1,0 @@
-/* test.css for testing the WASM CSS theme bridge */
-canvas {
-    --webpaint-canvas-bg: #1e1e2e;
-    --webpaint-egui-theme: dark;
-}

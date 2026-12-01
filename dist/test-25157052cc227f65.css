@@ -1,0 +1,39 @@
+/* Catppuccin Mocha — test.css */
+:root {
+  --mantle: #1e1e2e;
+  --crust: #11111b;
+  --surface0: #313244;
+  --surface1: #45475a;
+  --surface2: #585b70;
+  --text: #cdd6f4;
+  --subtext0: #a6adc8;
+  --blue: #89b4fa;
+  --mauve: #cba6f7;
+  --green: #a6e3a1;
+  --red: #f38ba8;
+  --peach: #fab387;
+  --yellow: #f9e2af;
+  --teal: #94e2d5;
+}
+
+body {
+  margin: 0;
+  background: var(--mantle);
+  color: var(--text);
+  font-family: system-ui, sans-serif;
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+}
+
+.card {
+  background: var(--crust);
+  border: 1px solid var(--surface0);
+  border-radius: 12px;
+  padding: 2rem 3rem;
+  text-align: center;
+}
+
+.card h1 { margin: 0 0 0.5rem; color: var(--mauve); }
+.card p  { margin: 0; color: var(--subtext0); }
+.card a  { color: var(--blue); }

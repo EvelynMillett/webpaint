@@ -504,14 +504,29 @@ pub fn css_var_for_canvas(var_name: &str) -> Option<String> {
     let style = window.get_computed_style(&html_el).ok()??;
     let val = style.get_property_value(var_name).ok()?;
     let trimmed = val.trim().to_string();
-    if trimmed.is_empty() { None } else { Some(trimmed) }
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
 pub fn apply_frontend_css_theme(ctx: &egui::Context, canvas: &mut crate::paint::Canvas) {
-    if let Some(bg_css) = css_var_for_canvas("--webpaint-canvas-bg") {
-        canvas.background_color = crate::config::parse_css_color(Some(&bg_css), canvas.background_color);
+    let bg_raw = css_var_for_canvas("--webpaint-canvas-bg")
+        .or_else(|| css_var_for_canvas("--mantle"))
+        .or_else(|| css_var_for_canvas("--crust"));
+
+    if let Some(bg_css) = bg_raw {
+        canvas.background_color =
+            crate::config::parse_css_color(Some(&bg_css), canvas.background_color);
+    } else if let Some(bg_prop) = css_var_for_canvas("background-color") {
+        let parsed = crate::config::parse_css_color(Some(&bg_prop), egui::Color32::TRANSPARENT);
+        if parsed.a() > 0 {
+            canvas.background_color = parsed;
+        }
     }
+
     if let Some(mode) = css_var_for_canvas("--webpaint-egui-theme") {
         match mode.to_ascii_lowercase().as_str() {
             "light" => ctx.set_visuals(egui::Visuals::light()),
