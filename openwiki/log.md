@@ -10,6 +10,9 @@ generated:
 
 # Log
 
+- **2026-12-01** — Updated [Theming & `.env` configuration](operations/next-branch.md)
+  to document all implemented v0.5.0 `WEBPAINT_*` compile-time flags and
+  `--webpaint-*` / Catppuccin CSS custom properties.
 - **2026-12-01** — Incorporated `next-branch.md` into
   [Next branch plan](operations/next-branch.md) (WASM CSS theming bridge,
   `.env` `ProgramConfig`, configurable `background_color` audit, and open

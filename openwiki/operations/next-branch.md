@@ -1,106 +1,80 @@
 ---
 type: reference
-title: "Next branch plan — theming & .env config"
-description: "Planned architecture for the next branch: WASM CSS theming bridge, .env-driven ProgramConfig across native and wasm32, and making the hardcoded default background color configurable."
-tags: [roadmap, next-branch, theming, css, env, config, wasm]
+title: "Theming & .env configuration (v0.5.0)"
+description: "Implemented v0.5.0 configuration and theming reference: compile-time .env flags (WEBPAINT_*), ProgramConfig, and the WASM CSS custom-property bridge (--webpaint-* and Catppuccin fallbacks)."
+tags: [config, env, theming, css, wasm, flags]
 generated:
   by: openwiki/0.9.0
-  at: "2026-12-01T06:00:00-06:00"
+  at: "2026-12-01T17:15:00-06:00"
 sources:
-  - repo://next-branch.md
+  - repo://src/config.rs
   - repo://src/paint.rs
   - repo://src/web.rs
   - repo://src/main.rs
+  - repo://test.css
+  - repo://index.html
 ---
 
-# Next branch plan — theming & `.env` config
+# Theming & `.env` configuration (v0.5.0)
 
-> **Status:** Planned in `next-branch.md` — **not yet implemented** in `src/`.
+> **Status:** Implemented in **v0.5.0** across `src/config.rs`, `src/paint.rs`,
+> `src/web.rs`, `src/main.rs`, `index.html`, and `test.css`.
 
-The next branch targets three connected capabilities:
+**Precedence (WASM):** **CSS custom properties (`--webpaint-*` / Catppuccin
+tokens) > compile-time `.env` (`WEBPAINT_*`) > in-code defaults**.
 
-1. **CSS support & frontend theming for WASM** — aligning the embedded egui
-   canvas with the host page's theme.
-2. **`.env`-driven program configuration** — configurable defaults and behavior
-   flags across both native and `wasm32` builds.
-3. **Configurable default background color** — replacing the hardcoded black
-   canvas background with a configurable default.
+## Compile-time `.env` flags (`src/config.rs`)
 
-## Baseline audit (current v0.4.5 code)
+Read at compile time via `option_env!` in `load_program_config()` so both
+native and `wasm32` targets pick them up consistently. Boolean flags accept
+`1`, `true`, `yes`, or `on` (case-insensitive).
 
-- **Default background color (`egui::Color32::BLACK`)** is **not stubbed** — it
-  is hardcoded in `Canvas::new()` (`src/paint.rs`) alongside
-  `current_color: [1.0, 0.0, 1.0, 1.0]` (magenta).
-- `self.background_color` is consumed in three places inside `Canvas::render()`:
-  1. Canvas frame fill (`egui::Frame::canvas(ui.style()).fill(self.background_color)`).
-  2. Eraser stroke color (right-click / secondary-button erasing paints with
-     `self.background_color`).
-  3. Eraser pen preview (`self.background_color.linear_multiply(0.3)`).
-- Saved `.json` files serialize and restore `background_color` via
-  `CanvasState` (`serialize_canvas()` / `load_from_json()`), so loaded files
-  already override the default.
-- **Other hardcoded defaults:** `BrushSize::Medium` (`1.0x` brush, `4.0x`
-  eraser, `"M"`), `BASE_PEN_SIZE = 8.0`, and `WebpaintApp::default()` as the
-  single construction site for both native (`eframe::run_native`) and WASM
-  (`web::start_web` mounting `#the_canvas_id`).
+| Variable | Type / Values | Default | Effect |
+|---|---|---|---|
+| `WEBPAINT_DEFAULT_BRUSH` | `small`/`s`, `medium`/`m`, `large`/`l`, `extra_large`/`extra-large`/`xl` | `Medium` | Initial `Canvas::brush_size` |
+| `WEBPAINT_DEFAULT_BG_COLOR` | `#RGB`, `#RRGGBB`, `#RRGGBBAA`, `rgb(...)`, `rgba(...)` | `#000000` (Black) | Initial `Canvas::background_color` (overridden by CSS on WASM and by loaded `.json` files) |
+| `WEBPAINT_ERASER_SCALE` | Positive `f32` | `4.0` | Configured eraser multiplier in `ProgramConfig` |
+| `WEBPAINT_DOUBLE_CLICK_RESET` | Boolean (`1`/`true`/`yes`/`on`) | `true` | Enables/disables double-click view reset in `ProgramConfig` |
+| `WEBPAINT_HIDE_FILE_MENU` | Boolean (`1`/`true`/`yes`/`on`) | `false` | Hides the `File` menu (`New`, `Open...`, `Save As...`, `Close`) from the top menu bar |
+| `WEBPAINT_HIDE_COLOR_PICKER` | Boolean (`1`/`true`/`yes`/`on`) | `false` | Hides the inline `color_edit_button_rgba_unmultiplied` swatch |
+| `WEBPAINT_PRESET_COLORS` | Comma-separated list of color names (`red`, `yellow`, `blue`, `green`, `magenta`, `cyan`, `orange`, `white`, `black`) or CSS hex/`rgb()`/`rgba()` values | Default 9-color palette | Replaces the toolbar color palette and sets the initial pen color to the first preset |
+| `WEBPAINT_HIDE_SIZE_SELECTION` | Boolean (`1`/`true`/`yes`/`on`) | `false` | Hides the `Sizes:` brush-size buttons from the toolbar |
 
-## Planned architecture
+### Example: minimal 3-color embedded build
 
-### A) CSS support & frontend theming (WASM)
+```sh
+WEBPAINT_HIDE_FILE_MENU=true \
+WEBPAINT_HIDE_COLOR_PICKER=true \
+WEBPAINT_PRESET_COLORS="red,yellow,blue" \
+WEBPAINT_HIDE_SIZE_SELECTION=true \
+trunk build
+```
 
-Because egui renders inside `<canvas id="the_canvas_id">`, CSS cannot style
-internal egui widgets directly. The plan bridges two layers:
+## Runtime CSS theming bridge (WASM, `src/web.rs`)
 
-1. **Host page / wrapper CSS** — style `#the_canvas_id` and its container
-   (background, borders, responsive sizing, dark/light host surfaces, and CSS
-   custom properties).
-2. **Runtime CSS token bridge (`wasm32`)** — read CSS custom properties from
-   `#the_canvas_id` via `web_sys::Window::get_computed_style` at startup (or on
-   theme change) and apply them to egui visuals (`ctx.set_visuals(...)`) and
-   `Canvas` defaults:
-   - `--webpaint-canvas-bg` → overrides `canvas.background_color`
-   - `--webpaint-egui-theme` (`light` / `dark`) → switches `egui::Visuals`
+On the first frame, `WebpaintApp::ui()` calls
+`web::apply_frontend_css_theme(ui.ctx(), &mut self.canvas)`, which reads
+computed CSS custom properties from `#the_canvas_id` via
+`window.get_computed_style()` (inheriting `:root` tokens from `test.css` or any
+host stylesheet).
 
-### B) `.env` configuration (`ProgramConfig`)
+Colors are parsed with `config::parse_css_color()` (supports `#RGB`, `#RRGGBB`,
+straight-alpha `#RRGGBBAA` via `Color32::from_rgba_unmultiplied`, and
+`rgb(...)` / `rgba(...)`).
 
-Because `std::env::var` does not read a host `.env` file inside `wasm32`
-browsers, configuration is centralized in a typed `ProgramConfig` struct loaded
-via compile-time `option_env!` (with `dotenvy` optional on native):
-
-- `default_brush: BrushSize` (`S` / `M` / `L` / `XL`)
-- `default_background_color: egui::Color32` (hex `#RRGGBB` / `#RRGGBBAA`,
-  fallback `Color32::BLACK`)
-- `eraser_scale: f32` (default `4.0`)
-- `enable_double_click_reset: bool` (default `true`)
-
-`Canvas::from_config(&ProgramConfig)` and `WebpaintApp::with_config(...)`
-wire the config into both native and WASM entrypoints while keeping
-`Default` intact.
-
-### C) Rollout sequence
-
-1. Add `src/config.rs` (`ProgramConfig`, `parse_brush_size`, `parse_hex_color`,
-   `load_program_config`, and unit tests).
-2. Wire `Canvas::from_config` and `WebpaintApp::with_config` in `paint.rs`,
-   `main.rs`, and `web.rs`.
-3. Add the `wasm32` CSS custom-property bridge in `web.rs` and host `index.html`.
-4. Add `.env.example` and update build/deploy documentation.
-
-## Design decisions
-
-- **Env var naming:** standardize on `WEBPAINT_*` (`WEBPAINT_DEFAULT_BRUSH`,
-  `WEBPAINT_DEFAULT_BG_COLOR`, `WEBPAINT_ERASER_SCALE`,
-  `WEBPAINT_DOUBLE_CLICK_RESET`).
-- **Config precedence (WASM):** **CSS custom properties (`--webpaint-*`) >
-  compile-time `.env` > in-code default** (`Color32::BLACK`,
-  `BrushSize::Medium`).
-- **Color parsing (zero deps):** support `#RGB` / `#RRGGBB` / `#RRGGBBAA`
-  (using `Color32::from_rgba_unmultiplied` for straight-alpha 8-digit hex)
-  **and** `rgb(...)` / `rgba(...)` so browser `get_computed_style` output works
-  without adding a crate dependency.
+| Primary CSS variable | Fallback chain | Target in egui / `Canvas` |
+|---|---|---|
+| `--webpaint-canvas-bg` | `--mantle` → `--crust` → non-transparent `background-color` | `canvas.background_color` (frame fill, eraser stroke, eraser preview) |
+| `--webpaint-egui-theme` | `dark` / `light` | Base `egui::Visuals` (`Visuals::dark()` or `Visuals::light()`) |
+| `--webpaint-menu-bg` | `--crust` | `visuals.panel_fill`, `window_fill`, `extreme_bg_color` |
+| `--webpaint-text-color` | `--text` | `override_text_color` + `fg_stroke.color` for all widget states |
+| `--webpaint-button-bg` | `--surface0` | `widgets.inactive.weak_bg_fill`, `widgets.inactive.bg_fill`, `widgets.noninteractive.bg_fill` |
+| `--webpaint-button-hover-bg` | `--surface1` | `widgets.hovered.weak_bg_fill`, `widgets.hovered.bg_fill` |
+| `--webpaint-button-active-bg` | `--surface2` | `widgets.active.weak_bg_fill`, `widgets.active.bg_fill` |
+| `--webpaint-accent` | `--blue` → `--mauve` | `visuals.selection.bg_fill` (35% alpha) and `visuals.selection.stroke.color` |
 
 ## Related
 
-- [App shell (`src/main.rs`)](../modules/app-shell.md) — `WebpaintApp::default()` construction site
-- [Canvas (`src/paint.rs`)](../modules/canvas.md) — `Canvas::new()`, `background_color`, and `BrushSize`
-- [Build & deploy](build-deploy.md) — `index.html`, `dist/`, and release checklist
+- [App shell (`src/main.rs`)](../modules/app-shell.md) — `WebpaintApp::with_config` and first-frame theme application
+- [Canvas (`src/paint.rs`)](../modules/canvas.md) — `Canvas::from_config` and toolbar rendering
+- [Build & deploy](build-deploy.md) — `index.html`, `test.css`, `dist/`, and release checklist
