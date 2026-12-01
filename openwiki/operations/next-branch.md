@@ -86,9 +86,7 @@ wire the config into both native and WASM entrypoints while keeping
 3. Add the `wasm32` CSS custom-property bridge in `web.rs` and host `index.html`.
 4. Add `.env.example` and update build/deploy documentation.
 
-## Design decisions & open options
-
-### Settled
+## Design decisions
 
 - **Env var naming:** standardize on `WEBPAINT_*` (`WEBPAINT_DEFAULT_BRUSH`,
   `WEBPAINT_DEFAULT_BG_COLOR`, `WEBPAINT_ERASER_SCALE`,
@@ -96,23 +94,10 @@ wire the config into both native and WASM entrypoints while keeping
 - **Config precedence (WASM):** **CSS custom properties (`--webpaint-*`) >
   compile-time `.env` > in-code default** (`Color32::BLACK`,
   `BrushSize::Medium`).
-
-### Open: CSS & 8-digit hex color parsing
-
-The draft `parse_hex_color` used `Color32::from_rgba_premultiplied` for
-`#RRGGBBAA`, which assumes premultiplied bytes rather than CSS's straight
-alpha. Three options for the `next` branch:
-
-1. **Hex-only with straight alpha (minimal, zero deps):** fix `#RRGGBBAA` to
-   `Color32::from_rgba_unmultiplied` (plus `#RGB` / `#RRGGBB`), and document
-   that `--webpaint-canvas-bg` expects hex.
-2. **Hex + `rgb(...)` / `rgba(...)` (zero deps, browser-friendly):** since
-   `window.get_computed_style` often normalizes CSS colors to `rgb(r, g, b)` or
-   `rgba(r, g, b, a)`, parse both hex (`from_rgba_unmultiplied`) and
-   `rgb()`/`rgba()`.
-3. **Full CSS color parser crate (e.g. `csscolorparser` or `ecolor`):**
-   supports hex, `rgb()`, `hsl()`, and CSS named colors, at the cost of a small
-   dependency.
+- **Color parsing (zero deps):** support `#RGB` / `#RRGGBB` / `#RRGGBBAA`
+  (using `Color32::from_rgba_unmultiplied` for straight-alpha 8-digit hex)
+  **and** `rgb(...)` / `rgba(...)` so browser `get_computed_style` output works
+  without adding a crate dependency.
 
 ## Related
 
