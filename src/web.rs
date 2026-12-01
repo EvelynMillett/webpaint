@@ -107,23 +107,25 @@ impl FileState {
     pub(crate) fn render_menu(&mut self, ui: &mut egui::Ui, canvas: &mut Canvas) {
         // --- MENU BAR (top of window, native feel on all platforms) ---
         egui::MenuBar::new().ui(ui, |ui| {
-            // File menu
-            ui.menu_button("File", |ui| {
-                if ui.button("New").clicked() {
-                    canvas.clear_canvas();
-                }
-                if ui.button("Open...").clicked() {
-                    self.show_load_dialog = true;
-                }
-                if ui.button("Save As...").clicked() {
-                    self.close_after_save = false;
-                    self.show_save_dialog = true;
-                }
-                ui.separator();
-                if ui.button("Close").clicked() {
-                    self.request_close(canvas);
-                }
-            });
+            // File menu (omitted if hide_file_menu is true)
+            if !canvas.config.hide_file_menu {
+                ui.menu_button("File", |ui| {
+                    if ui.button("New").clicked() {
+                        canvas.clear_canvas();
+                    }
+                    if ui.button("Open...").clicked() {
+                        self.show_load_dialog = true;
+                    }
+                    if ui.button("Save As...").clicked() {
+                        self.close_after_save = false;
+                        self.show_save_dialog = true;
+                    }
+                    ui.separator();
+                    if ui.button("Close").clicked() {
+                        self.request_close(canvas);
+                    }
+                });
+            }
 
             // Edit menu
             ui.menu_button("Edit", |ui| {
@@ -527,13 +529,68 @@ pub fn apply_frontend_css_theme(ctx: &egui::Context, canvas: &mut crate::paint::
         }
     }
 
-    if let Some(mode) = css_var_for_canvas("--webpaint-egui-theme") {
-        match mode.to_ascii_lowercase().as_str() {
-            "light" => ctx.set_visuals(egui::Visuals::light()),
-            "dark" => ctx.set_visuals(egui::Visuals::dark()),
-            _ => {}
-        }
+    let mut visuals = match css_var_for_canvas("--webpaint-egui-theme")
+        .as_deref()
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("light") => egui::Visuals::light(),
+        Some("dark") => egui::Visuals::dark(),
+        _ => ctx.style().visuals.clone(),
+    };
+
+    let parse_opt = |var: &str| {
+        css_var_for_canvas(var).and_then(|raw| {
+            let c = crate::config::parse_css_color(Some(&raw), egui::Color32::TRANSPARENT);
+            if c.a() > 0 { Some(c) } else { None }
+        })
+    };
+
+    // Menu / panel / window surfaces
+    if let Some(menu_bg) = parse_opt("--webpaint-menu-bg").or_else(|| parse_opt("--crust")) {
+        visuals.panel_fill = menu_bg;
+        visuals.window_fill = menu_bg;
+        visuals.extreme_bg_color = menu_bg;
     }
+
+    // Text color
+    if let Some(text_color) = parse_opt("--webpaint-text-color").or_else(|| parse_opt("--text")) {
+        visuals.override_text_color = Some(text_color);
+        visuals.widgets.noninteractive.fg_stroke.color = text_color;
+        visuals.widgets.inactive.fg_stroke.color = text_color;
+        visuals.widgets.hovered.fg_stroke.color = text_color;
+        visuals.widgets.active.fg_stroke.color = text_color;
+    }
+
+    // Button & widget surfaces (inactive / hovered / active)
+    if let Some(btn_bg) = parse_opt("--webpaint-button-bg").or_else(|| parse_opt("--surface0")) {
+        visuals.widgets.inactive.weak_bg_fill = btn_bg;
+        visuals.widgets.inactive.bg_fill = btn_bg;
+        visuals.widgets.noninteractive.bg_fill = btn_bg;
+    }
+    if let Some(btn_hover) =
+        parse_opt("--webpaint-button-hover-bg").or_else(|| parse_opt("--surface1"))
+    {
+        visuals.widgets.hovered.weak_bg_fill = btn_hover;
+        visuals.widgets.hovered.bg_fill = btn_hover;
+    }
+    if let Some(btn_active) =
+        parse_opt("--webpaint-button-active-bg").or_else(|| parse_opt("--surface2"))
+    {
+        visuals.widgets.active.weak_bg_fill = btn_active;
+        visuals.widgets.active.bg_fill = btn_active;
+    }
+
+    // Selection / accent color for active buttons & menus
+    if let Some(accent) = parse_opt("--webpaint-accent")
+        .or_else(|| parse_opt("--blue"))
+        .or_else(|| parse_opt("--mauve"))
+    {
+        visuals.selection.bg_fill = accent.linear_multiply(0.35);
+        visuals.selection.stroke.color = accent;
+    }
+
+    ctx.set_visuals(visuals);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

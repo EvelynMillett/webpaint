@@ -104,6 +104,8 @@ pub struct Canvas {
     /// Whether the canvas has been modified since last save/load.
     /// If true and user tries to close, we prompt to save first.
     pub(crate) has_unsaved_changes: bool,
+
+    pub(crate) config: crate::config::ProgramConfig,
 }
 
 impl Canvas {
@@ -128,6 +130,8 @@ impl Canvas {
 
             // --- PERSISTENCE STATE ---
             has_unsaved_changes: false,
+
+            config: crate::config::ProgramConfig::default(),
         }
     }
 
@@ -136,6 +140,12 @@ impl Canvas {
         let mut canvas = Self::new();
         canvas.brush_size = cfg.default_brush;
         canvas.background_color = cfg.default_background_color;
+        canvas.config = cfg.clone();
+        if let Some(ref presets) = cfg.preset_colors
+            && let Some((_, first_color)) = presets.first()
+        {
+            canvas.set_color_from_u8(*first_color);
+        }
         canvas
     }
 
@@ -275,45 +285,59 @@ impl Canvas {
     pub fn render_toolbar(&mut self, ui: &mut egui::Ui) {
         // --- TOOLBAR AREA (below menu bar) ---
         ui.horizontal_wrapped(|ui| {
-            // Color palette — const so it's not rebuilt every frame.
-            let colors = [
-                ("Magenta", egui::Color32::from_rgb(255, 0, 255)),
-                ("Cyan", egui::Color32::from_rgb(0, 255, 255)),
-                ("Orange", egui::Color32::from_rgb(255, 123, 28)),
-                ("Red", egui::Color32::from_rgb(255, 0, 0)),
-                ("Yellow", egui::Color32::from_rgb(255, 255, 0)),
-                ("Blue", egui::Color32::from_rgb(0, 0, 255)),
-                ("Green", egui::Color32::from_rgb(0, 255, 0)),
-                ("White", egui::Color32::WHITE),
-                ("Black", egui::Color32::BLACK),
-            ];
+            if let Some(ref presets) = self.config.preset_colors {
+                ui.label("Colors:");
+                for (name, color) in presets.clone() {
+                    let is_selected = self.is_color_selected(color);
+                    if ui.selectable_label(is_selected, name).clicked() {
+                        self.set_color_from_u8(color);
+                    }
+                }
+            } else {
+                // Color palette — const so it's not rebuilt every frame.
+                let colors = [
+                    ("Magenta", egui::Color32::from_rgb(255, 0, 255)),
+                    ("Cyan", egui::Color32::from_rgb(0, 255, 255)),
+                    ("Orange", egui::Color32::from_rgb(255, 123, 28)),
+                    ("Red", egui::Color32::from_rgb(255, 0, 0)),
+                    ("Yellow", egui::Color32::from_rgb(255, 255, 0)),
+                    ("Blue", egui::Color32::from_rgb(0, 0, 255)),
+                    ("Green", egui::Color32::from_rgb(0, 255, 0)),
+                    ("White", egui::Color32::WHITE),
+                    ("Black", egui::Color32::BLACK),
+                ];
 
-            ui.label("Colors:");
-            for (name, color) in colors {
-                let is_selected = self.is_color_selected(color);
-                if ui.selectable_label(is_selected, name).clicked() {
-                    self.set_color_from_u8(color);
+                ui.label("Colors:");
+                for (name, color) in colors {
+                    let is_selected = self.is_color_selected(color);
+                    if ui.selectable_label(is_selected, name).clicked() {
+                        self.set_color_from_u8(color);
+                    }
                 }
             }
 
-            // Custom color picker — inline swatch that opens a full picker on click.
-            ui.color_edit_button_rgba_unmultiplied(&mut self.current_color);
+            // Custom color picker — inline swatch that opens a full picker on click (omitted if hide_color_picker).
+            if !self.config.hide_color_picker {
+                ui.color_edit_button_rgba_unmultiplied(&mut self.current_color);
+            }
 
-            ui.separator();
-            ui.label("Sizes:");
+            if !self.config.hide_size_selection {
+                ui.separator();
+                ui.label("Sizes:");
 
-            // Brush size buttons — using the enum means exact equality checks
-            // work perfectly (no float precision surprises).
-            let sizes = [
-                BrushSize::Small,
-                BrushSize::Medium,
-                BrushSize::Large,
-                BrushSize::ExtraLarge,
-            ];
-            for size in sizes {
-                let is_selected = self.brush_size == size;
-                if ui.selectable_label(is_selected, size.label()).clicked() {
-                    self.brush_size = size;
+                // Brush size buttons — using the enum means exact equality checks
+                // work perfectly (no float precision surprises).
+                let sizes = [
+                    BrushSize::Small,
+                    BrushSize::Medium,
+                    BrushSize::Large,
+                    BrushSize::ExtraLarge,
+                ];
+                for size in sizes {
+                    let is_selected = self.brush_size == size;
+                    if ui.selectable_label(is_selected, size.label()).clicked() {
+                        self.brush_size = size;
+                    }
                 }
             }
         });
