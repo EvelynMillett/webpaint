@@ -1,3 +1,4 @@
+mod config;
 mod paint;
 mod web;
 
@@ -10,23 +11,37 @@ use eframe::egui::{self};
 struct WebpaintApp {
     canvas: paint::Canvas,
     file: web::FileState,
+    theme_applied: bool,
 }
 
 impl Default for WebpaintApp {
     fn default() -> Self {
-        let mut canvas = paint::Canvas::new();
+        let cfg = config::load_program_config();
+        Self::with_config(cfg)
+    }
+}
+
+impl WebpaintApp {
+    pub fn with_config(cfg: config::ProgramConfig) -> Self {
+        let mut canvas = paint::Canvas::from_config(&cfg);
         // Normalize the browser's macOS wheel sign so scroll-up = zoom in
         // on every platform (see web::wheel_sign for the details).
         canvas.set_wheel_sign(web::wheel_sign());
         Self {
             canvas,
             file: web::FileState::new(),
+            theme_applied: false,
         }
     }
 }
 
 impl eframe::App for WebpaintApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if !self.theme_applied {
+            self.theme_applied = true;
+            web::apply_frontend_css_theme(ui.ctx(), &mut self.canvas);
+        }
+
         // --- WASM PENDING FILE OPERATIONS (browser only) ---
         self.file.poll_pending(&mut self.canvas);
 

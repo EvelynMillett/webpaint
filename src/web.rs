@@ -489,5 +489,37 @@ pub fn wheel_sign() -> f32 {
         if ua.contains("mac") { -1.0 } else { 1.0 }
     }
     #[cfg(not(target_arch = "wasm32"))]
-    1.0
+    {
+        1.0
+    }
 }
+
+#[cfg(target_arch = "wasm32")]
+pub fn css_var_for_canvas(var_name: &str) -> Option<String> {
+    use wasm_bindgen::JsCast as _;
+    let window = web_sys::window()?;
+    let document = window.document()?;
+    let canvas = document.get_element_by_id("the_canvas_id")?;
+    let html_el = canvas.dyn_into::<web_sys::HtmlElement>().ok()?;
+    let style = window.get_computed_style(&html_el).ok()??;
+    let val = style.get_property_value(var_name).ok()?;
+    let trimmed = val.trim().to_string();
+    if trimmed.is_empty() { None } else { Some(trimmed) }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn apply_frontend_css_theme(ctx: &egui::Context, canvas: &mut crate::paint::Canvas) {
+    if let Some(bg_css) = css_var_for_canvas("--webpaint-canvas-bg") {
+        canvas.background_color = crate::config::parse_css_color(Some(&bg_css), canvas.background_color);
+    }
+    if let Some(mode) = css_var_for_canvas("--webpaint-egui-theme") {
+        match mode.to_ascii_lowercase().as_str() {
+            "light" => ctx.set_visuals(egui::Visuals::light()),
+            "dark" => ctx.set_visuals(egui::Visuals::dark()),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn apply_frontend_css_theme(_ctx: &egui::Context, _canvas: &mut crate::paint::Canvas) {}

@@ -7,7 +7,7 @@ pub const BASE_PEN_SIZE: f32 = 8.0;
 /// Brush size presets. Using an enum instead of raw f32s avoids float-comparison
 /// bugs in the UI (e.g. `current_size == size` failing due to precision drift)
 /// and makes the toolbar selection unambiguous.
-#[derive(Clone, Copy, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum BrushSize {
     Small, // fine detail work
     #[default]
@@ -129,6 +129,14 @@ impl Canvas {
             // --- PERSISTENCE STATE ---
             has_unsaved_changes: false,
         }
+    }
+
+    /// Create a canvas configured by `ProgramConfig` (.env / environment overrides).
+    pub fn from_config(cfg: &crate::config::ProgramConfig) -> Self {
+        let mut canvas = Self::new();
+        canvas.brush_size = cfg.default_brush;
+        canvas.background_color = cfg.default_background_color;
+        canvas
     }
 
     /// Scale zoom by `factor` while keeping the world point under `anchor`
