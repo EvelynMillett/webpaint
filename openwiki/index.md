@@ -28,6 +28,7 @@ is 0.4.5.
 | Modules | [File & platform I/O (`src/web.rs`)](modules/file-platform.md) | `FileState`, menus, shortcuts, dialogs, browser async file bridge, `start_web`, `wheel_sign` |
 | Modules | [App shell (`src/main.rs`)](modules/app-shell.md) | `WebpaintApp` composition, frame order, native/WASM entrypoints |
 | Operations | [Build & deploy](operations/build-deploy.md) | cargo/trunk builds, the committed `dist/` contract, static hosting, version history |
+| Operations | [Next branch plan](operations/next-branch.md) | Planned WASM CSS theming bridge, `.env` `ProgramConfig`, and configurable background color |
 
 ## Reading guide
 

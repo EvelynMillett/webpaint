@@ -10,6 +10,11 @@ generated:
 
 # Log
 
+- **2026-12-01** — Incorporated `next-branch.md` into
+  [Next branch plan](operations/next-branch.md) (WASM CSS theming bridge,
+  `.env` `ProgramConfig`, configurable `background_color` audit, and open
+  design questions); updated `src/paint.rs` stroke rendering with round
+  end-caps and unified `hover_pos().or_else(|| interact_pointer_pos())`.
 - **2026-12-01** — Conformance pass (wiki↔code, code↔spec): rewrote
   coordinate-model.md around the verified 0.34.3 semantics (0.33-era
   rect-origin bug, absolute-space invariant, no `to_global` anywhere);

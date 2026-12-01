@@ -324,28 +324,23 @@ impl Canvas {
                 self.last_canvas_center = Some(response.rect.center());
 
                 // --- POINTER COORDINATES ---
-                // egui 0.34: `interact_pointer_pos()` and `pointer_hover_pos()`
-                // both report ABSOLUTE window (viewport) coordinates. The
-                // response's pos is the raw PointerState position (egui
-                // context.rs sets it from the pointer events — no rect
-                // subtraction), and the painter from `allocate_painter` paints
-                // in the same absolute space (clip only). Input and painter
-                // share one space, so positions are used directly. Adding the
-                // rect origin (the 0.33-era assumption) shifted every click
+                // Response pointer positions and the painter share the
+                // response layer's coordinate space. Use them directly; adding
+                // the rect origin (the 0.33-era assumption) shifted every click
                 // down by the menu+toolbar height — fixed in 0.4.5.
 
-                // Track mouse position for the pen preview circle on both hover
-                // and active click/drag so the ring is visible before dragging.
-                self.last_mouse_pos = response.interact_pointer_pos().or_else(|| {
-                    if response.hovered() {
-                        ui.ctx().pointer_hover_pos()
-                    } else {
-                        None
-                    }
-                });
+                // Use the same layer-local hover position for the preview and
+                // stroke input, whether or not a button is down. Fall back to
+                // the captured interaction position only after dragging out
+                // of the canvas. Raw context pointer positions are global and
+                // can diverge from this painter's layer coordinates.
+                let pointer_pos = response
+                    .hover_pos()
+                    .or_else(|| response.interact_pointer_pos());
+                self.last_mouse_pos = pointer_pos;
 
                 // --- INPUT HANDLING ---
-                if let Some(mouse_pos) = response.interact_pointer_pos() {
+                if let Some(mouse_pos) = pointer_pos {
                     // Convert screen coordinates → world coordinates.
                     // This is the inverse of the render transform, so drawing
                     // happens in a coordinate system independent of zoom/pan.
@@ -499,11 +494,22 @@ impl Canvas {
                             stroke.to_color(),
                         );
                     } else if screen_points.len() > 1 {
-                        // Multi-point stroke: draw a connected line.
+                        // Multi-point stroke: draw a connected line with round end-caps
+                        // matching the circular brush (egui::Shape::line uses flat caps).
+                        let color = stroke.to_color();
+                        let cap_radius = screen_thickness / 2.0;
                         painter.add(egui::Shape::line(
-                            screen_points,
-                            egui::Stroke::new(screen_thickness, stroke.to_color()),
+                            screen_points.clone(),
+                            egui::Stroke::new(screen_thickness, color),
                         ));
+                        painter.circle_filled(screen_points[0], cap_radius, color);
+                        painter.circle_filled(
+                            *screen_points
+                                .last()
+                                .expect("multi-point stroke has endpoints"),
+                            cap_radius,
+                            color,
+                        );
                     }
                 };
 
@@ -530,13 +536,9 @@ impl Canvas {
                         self.brush_size.multiplier()
                     };
                     let preview_radius = self.base_pen_size * size_mult / 2.0;
-
-                    // Use a semi-transparent version of the current color (or background for eraser).
                     let preview_color = if is_eraser {
-                        // Eraser preview: show background color with low alpha.
                         self.background_color.linear_multiply(0.3)
                     } else {
-                        // Brush preview: show current color with low alpha.
                         self.current_color_u8().linear_multiply(0.3)
                     };
 
